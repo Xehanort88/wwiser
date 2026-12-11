@@ -195,3 +195,26 @@ candidate as applicable. No new PCM validation is implied.
 
 The Windows media-path test compares resolved paths so short DOS-style and
 long directory names referring to the same file do not cause a false failure.
+
+
+## Manual source-fade candidates
+
+The manual scheduler accepts `--fade-offset-model end` or
+`--fade-offset-model start` for a finite pair or single-segment self-loop.
+The output filename must end in `-fade-candidate.txtp`. These are explicit
+alternative hypotheses, not confirmed Wwise runtime behavior. The
+authoring UI searches transition rules bottom-to-top (Audiokinetic,
+Wwise Project Adventure, "Defining Interactive Music Transitions",
+https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf).
+The candidate assumes that serialized rule order corresponds to the UI order.
+The normal resolver still rejects ambiguous matches.
+
+The source fade starts at exit plus offset, minus duration for the end
+hypothesis, or at exit plus offset for the start hypothesis. Fade curves
+reuse the existing wwiser approximations. The source ends no later than
+the fade end or authored segment end. Apply the fade on the raw-media
+clock before group trimming, so a sliced tail retains its original clock.
+Only simple unity-gain unautomated clips, exit/entry sync, post-exit enabled,
+and fade windows starting at or after entry and ending at or after exit are
+supported. Destination fades, bridges and complex sequences remain rejected.
+Automatic GUI generation does not enable either fade hypothesis.

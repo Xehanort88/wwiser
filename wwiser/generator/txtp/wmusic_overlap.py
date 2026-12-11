@@ -16,7 +16,7 @@ from . import wmusic_timeline, wmusic_clips, wmusic_output
 ANY = 0xffffffff
 
 
-def resolve_rule(rules, src, dst):
+def resolve_rule(rules, src, dst, last_match=False):
     """Unique direct segment match only; no unverified precedence."""
     def matches(ids, value):
         return value in ids or (value != 0 and any(i in (-1, ANY) for i in ids))
@@ -24,12 +24,13 @@ def resolve_rule(rules, src, dst):
         raise ValueError("invalid concrete selector")
     found = [i for i, r in enumerate(rules)
              if matches(r['src'], src) and matches(r['dst'], dst)]
-    if len(found) != 1:
+    if not found or (len(found) != 1 and not last_match):
         raise ValueError("no unique direct transition rule")
-    r = rules[found[0]]
+    index = found[-1] if last_match else found[0]
+    r = rules[index]
     if any(r['selectors'].values()):
         raise ValueError("unsupported cue, jump or custom selector")
-    return found[0]
+    return index
 
 
 def edge(rules, src, dst):
@@ -352,7 +353,20 @@ def txtp(windows, output, loop=False):
             if not math.isfinite(gain) or not -96 < gain <= 0:
                 raise ValueError("unsupported track gain")
             gain_mod = ' #v %sdB' % format(gain, '.12f').rstrip('0').rstrip('.') if gain else ''
-            if envelopes:
+            transition = s.get('transition_fade')
+            if transition:
+                if envelopes or gain:
+                    raise ValueError('combined transition and clip gain/envelopes unsupported')
+                start, duration, shape = transition
+                # Apply the fade in raw-media coordinates, then trim at a
+                # higher group so the authored clock survives window slicing.
+                lines.append('%s #i #B %d #m0^1.0~0.0=%s@-1~%d+%d~-1' %
+                             (name, s['begin'] + end, shape, s['begin'] + start, duration))
+                if s['begin'] + begin:
+                    lines.append('group = -S1 #r %d' % (s['begin'] + begin))
+                if pad:
+                    lines.append('group = -S1 #p %d' % pad)
+            elif envelopes:
                 if s['begin']:
                     raise ValueError("automated source begin trim not validated")
                 mods = envelope_commands(envelopes) + gain_mod
@@ -406,6 +420,8 @@ def main():
     p.add_argument('--loop', action='store_true')
     p.add_argument('--loop-from', type=int, default=1,
                    help='1-based first repeating segment (requires --loop)')
+    p.add_argument('--fade-offset-model', choices=('end', 'start'),
+                   help='Manual source-fade candidate, with last-serialized-rule precedence; not runtime verified')
     args = p.parse_args()
     try:
         manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
@@ -415,8 +431,17 @@ def main():
         resolver = AutoOverlap(args.media_dir, args.cli, media_map=args.media_map)
         rules, segments = select(manifest, args.playlist, args.segments)
         media = resolver.resolve_media(segments)
-        windows = schedule([prepare(s, media) for s in segments], rules, args.loop, args.loop_from-1)
+        prepared = [prepare(s, media) for s in segments]
+        if args.fade_offset_model:
+            from . import wmusic_fades
+            if args.loop_from != 1 or not args.output.name.endswith('-fade-candidate.txtp'):
+                raise ValueError('fade candidate requires --loop-from 1 and output ending -fade-candidate.txtp')
+            windows = wmusic_fades.schedule(prepared, rules, args.loop, args.fade_offset_model)
+        else:
+            windows = schedule(prepared, rules, args.loop, args.loop_from-1)
         recipe = txtp(windows, args.output, args.loop)
+        if args.fade_offset_model:
+            recipe = '# Experimental source fade: %s offset hypothesis; last serialized matching rule; not runtime validated\n' % args.fade_offset_model + recipe
         with args.output.open('x', encoding='utf-8') as f:
             f.write(recipe)
         print("Experimental deterministic audition:", args.output)
