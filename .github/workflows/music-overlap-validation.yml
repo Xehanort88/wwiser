@@ -42,3 +42,32 @@ jobs:
           python build.py
           python bin/wwiser.pyz --help
           python -m wwiser.generator.txtp.wmusic_overlap --help
+
+  decoder-pcm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check out pinned unmodified decoder
+        uses: actions/checkout@v4
+        with:
+          repository: Xehanort88/vgmstream
+          ref: cd98dc3337de202a7bf641a3e6e718546f1ecb99
+          path: decoder-src
+          persist-credentials: false
+      - name: Build PCM-capable CLI without optional codecs
+        shell: bash
+        run: |
+          cmake -S decoder-src -B decoder-build -DCMAKE_BUILD_TYPE=Release -DBUILD_CLI=ON -DBUILD_V123=OFF -DBUILD_AUDACIOUS=OFF -DUSE_MPEG=OFF -DUSE_VORBIS=OFF -DUSE_FFMPEG=OFF -DUSE_G7221=OFF -DUSE_G719=OFF -DUSE_ATRAC9=OFF -DUSE_CELT=OFF -DUSE_SPEEX=OFF
+          cmake --build decoder-build --target vgmstream_cli --parallel 4
+          test -x decoder-build/cli/vgmstream-cli
+      - name: Full sample PCM comparison, seek and reset
+        shell: bash
+        run: |
+          export VGMSTREAM_CLI="$PWD/decoder-build/cli/vgmstream-cli"
+          python -m unittest discover -s tests -p 'test_music_decoder*.py' -v

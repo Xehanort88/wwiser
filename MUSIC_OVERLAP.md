@@ -218,3 +218,15 @@ Only simple unity-gain unautomated clips, exit/entry sync, post-exit enabled,
 and fade windows starting at or after entry and ending at or after exit are
 supported. Destination fades, bridges and complex sequences remain rejected.
 Automatic GUI generation does not enable either fade hypothesis.
+
+
+## Real decoder CI
+
+A separate Linux validation job builds the pinned, unmodified vgmstream
+baseline (optional codecs disabled; PCM and TXTP are sufficient), and
+runs the decoder tests with VGMSTREAM_CLI set. The independent synthetic
+references cover finite and repeating multitrack mixing, source wrapping,
+trailing silence, static attenuation, initial delay, seeking and reset.
+No game audio or bank is uploaded. Results establish decoder behavior,
+not equivalence to the Wwise runtime. The job is required to report actual
+test results rather than silently skip the decoder suite.

@@ -1,0 +1,74 @@
+"""Independent synthetic PCM references; require the pinned real decoder."""
+import tempfile
+import subprocess
+from pathlib import Path
+from test_music_decoder import CLI, RATE, write_pcm, read_pcm
+from test_music_overlap import rule
+from test_music_clips import clip, segment
+from wwiser.generator.txtp import wmusic_overlap as w
+import unittest
+
+
+@unittest.skipUnless(CLI, 'set VGMSTREAM_CLI for real PCM decoder tests')
+class ExtendedPCMTests(unittest.TestCase):
+    def render(self, root, windows, loop=False, extra=(), name='render'):
+        recipe = root / 'generated.txtp'
+        recipe.write_text(w.txtp(windows, recipe, loop), encoding='utf-8')
+        out = root / (name + '.wav')
+        flags = ['-l','2','-f','0','-d','0'] if loop else ['-i']
+        proc = subprocess.run([CLI,*flags,*extra,'-o',str(out),str(recipe)],
+                              capture_output=True,text=True,timeout=60)
+        self.assertEqual(proc.returncode,0,proc.stdout+proc.stderr)
+        return read_pcm(out), out
+
+    def compare(self, actual, expected, tolerance=1):
+        self.assertEqual(len(actual),len(expected))
+        worst = max((abs(a-b) for pair, ref in zip(actual,expected)
+                     for a,b in zip(pair,ref)), default=0)
+        self.assertLessEqual(worst,tolerance)
+
+    def media(self, root, samples):
+        path = root / '1.wav'
+        write_pcm(path,samples)
+        return {1:w.probe(CLI,path)}
+
+    def test_wrap_and_trailing_silence(self):
+        source = [(100+i,-100-i) for i in range(96)]
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t); media=self.media(root,source)
+            s=segment(clip(1,play=1,begin=-1,end=1,duration=2),
+                      duration=5,entry=0,exit=4)
+            expected=source[48:]+source+source[:48]+[(0,0)]*48
+            windows=w.schedule([w.prepare(s,media)],[rule()])
+            actual,_=self.render(root,windows)
+            self.compare(actual,expected)
+
+    def test_gain_and_initial_delay(self):
+        source=[(1000+i,-1000-i) for i in range(192)]
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t); media=self.media(root,source)
+            s=segment(clip(1,duration=4,gain_db=-6.02059991328),
+                      duration=4,entry=0,exit=4,initial_delay_ms=2)
+            expected=[(0,0)]*96+[(round(a*.5),round(b*.5)) for a,b in source]
+            actual,_=self.render(root,w.schedule([w.prepare(s,media)],[rule()]))
+            self.compare(actual,expected)
+
+    def test_seek_and_reset_across_loop_seam(self):
+        source=[(100+i%107,-100-i%83) for i in range(960)]
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t); media=self.media(root,source)
+            s=segment(clip(1,duration=20),duration=20,entry=2,exit=16)
+            windows=w.schedule([w.prepare(s,media)],[rule()],True)
+            # independent sum of three 960-sample instances 672 samples apart
+            expected=[[0,0] for _ in range(2016)]
+            for start in (0,672,1344):
+                for i,(a,b) in enumerate(source):
+                    if start+i<len(expected):
+                        expected[start+i][0]+=a
+                        expected[start+i][1]+=b
+            actual,out=self.render(root,windows,True,('-r',))
+            self.compare(actual,expected)
+            self.compare(read_pcm(Path(str(out)+'.reset.wav')),expected)
+            for pos in (1,671,672,673,1343,1344,1500):
+                seek,_=self.render(root,windows,True,('-k',str(pos)),name='seek'+str(pos))
+                self.compare(seek,expected[pos:])
