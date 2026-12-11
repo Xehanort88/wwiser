@@ -85,3 +85,14 @@ Automatic multi-clip recipes are explicitly named
 `.overlap-ordered-audition-multiclip-candidate.txtp`). New TXTP groupings need
 actual decoder PCM comparison; use the legacy TXTP when unsupported.
 Normal single-source regression commands remain unchanged.
+
+
+## Optional full PCM regression
+
+Set the environment variable `VGMSTREAM_CLI` to the local decoder executable
+and run `python -m unittest discover -s tests -v`. Two tests generate temporary
+synthetic stereo WAV files, build finite and looping multi-clip TXTPs, decode
+them with the configured executable, then compare every sample against an
+independently constructed timeline. They require exact sample count and at
+most one PCM16 quantisation unit difference. No game files are needed.
+Without the variable, the decoder tests are explicitly skipped.
