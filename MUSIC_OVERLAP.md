@@ -144,3 +144,25 @@ and never rewrites or overwrites a bank. The default parser is unchanged.
 CLI alternative from the source checkout:
 
     python -m wwiser.tools.wbank_unwrap INPUT.bnk OUTPUT.unwrapped.bnk
+
+
+## Output hardening and batch reporting
+
+Automatic overlap generation now evaluates legacy-suppressed duplicate
+variants independently, naming them with a stable authored-manifest digest.
+It does not alter the legacy duplicate counters, tags or normal TXTP output.
+Explicit rename exclusions still apply. Long experimental filenames are
+shortened with a stable digest and retain their candidate suffix; paths
+that cannot fit are reported as unsupported. Existing listening recipes
+remain protected. The output directory contains `!music-overlap-summary.json`
+with generated, unchanged and skipped attempts and reasons. Selectable and
+external variants are recorded as skipped. Duplicate-only result records may
+name a logical base without a corresponding legacy file.
+
+A media map can now use `"BANK_ID:MEDIA_ID": "relative/path.wem"` in addition
+to simple numeric keys. If a selected arrangement reuses a media ID across
+different banks, every occurrence requires an explicit qualified mapping;
+a bare numeric filename cannot establish the intended identity. The manual
+scheduler uses the same resolver. Bank qualification derives from the
+rendered source bank, not a guessed filename. Regenerate the manifest to
+include it. This does not resolve ambiguous duplicate banks of the same ID.

@@ -3,7 +3,7 @@ import json
 import logging
 from pathlib import Path
 import subprocess
-from . import wmusic_overlap as overlap
+from . import wmusic_overlap as overlap, wmusic_output as output
 
 LIMIT = 128
 
@@ -87,14 +87,18 @@ class AutoOverlap:
             raise ValueError('media map must be an object of ID to relative filename')
         self.index = {}
         self.probes = {}
+        self.results = []
+        self.duplicate_attempts = set()
         for path in sorted(self.root.rglob('*')):
             if path.is_file() and path.stem.isdigit():
                 self.index.setdefault(path.name.lower(), []).append(path)
 
     def media(self, clip):
         mid = clip['media']
-        if str(mid) in self.mapping:
-            path = (self.root / self.mapping[str(mid)]).resolve()
+        qualified = '%s:%s' % (clip.get('bank'), mid)
+        key = qualified if qualified in self.mapping else str(mid)
+        if key in self.mapping:
+            path = (self.root / self.mapping[key]).resolve()
             if self.root not in path.parents or not path.is_file():
                 raise ValueError('mapped media missing or outside media directory')
         else:
@@ -108,6 +112,16 @@ class AutoOverlap:
             self.probes[path] = overlap.probe(self.cli, path)
         return self.probes[path]
 
+    def resolve_media(self, segments):
+        clips = [c for s in segments for c in overlap.segment_clips(s)]
+        banks = {}
+        for c in clips:
+            banks.setdefault(c['media'], set()).add(c.get('bank'))
+        for c in clips:
+            if len(banks[c['media']]) > 1 and '%s:%s' % (c.get('bank'), c['media']) not in self.mapping:
+                raise ValueError('media ID %s reused across banks; explicit bank:media mapping required' % c['media'])
+        return {overlap.media_key(c): self.media(c) for c in clips}
+
     def generate(self, legacy, manifest):
         legacy = Path(legacy)
         try:
@@ -115,7 +129,7 @@ class AutoOverlap:
             if len(ids) == 1 and loop_from is None:
                 raise ValueError("single finite segment has no transition")
             rules, segments = overlap.select(manifest, pid, ids)
-            media = {c['media']: self.media(c) for s in segments for c in overlap.segment_clips(s)}
+            media = self.resolve_media(segments)
             looping = loop_from is not None
             prepared = [overlap.prepare(s, media) for s in segments]
             windows = overlap.schedule(prepared, rules, looping, loop_from or 0)
@@ -133,7 +147,7 @@ class AutoOverlap:
             if len(chunks) != len(windows) or any(not spans for spans,_ in chunks):
                 suffix += '-timeline-candidate'
                 candidate = True
-            target = legacy.with_name(legacy.stem + suffix + '.txtp')
+            target = output.sidecar(legacy, suffix + '.txtp')
             text = overlap.txtp(windows, target, looping)
             # Never overwrite an existing listening recipe, including user edits.
             if target.exists():
@@ -146,13 +160,39 @@ class AutoOverlap:
             return dict(status='generated', output=target.name, playlist=pid,
                         segments=ids, loop_from=loop_from, candidate=candidate)
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
-            existing = sorted(p.name for p in legacy.parent.iterdir()
-                              if p.name.startswith(legacy.stem + '.overlap') and p.suffix == '.txtp') if legacy.parent.is_dir() else []
-            return dict(status='skipped', reason=str(exc), existing_recipes=existing)
+            return dict(status='skipped', reason=str(exc), existing_recipes=output.existing_recipes(legacy))
 
-    def write(self, legacy, manifest):
-        result = self.generate(legacy, manifest)
-        logging.info('music overlap: %s: %s', Path(legacy).name, result)
-        with open(str(legacy) + '.overlap-result.json', 'w', encoding='utf-8') as f:
-            json.dump(result, f, indent=2)
+    def write(self, legacy, manifest, reason=None):
+        legacy = Path(legacy)
+        result = (dict(status='skipped', reason=reason,
+                       existing_recipes=output.existing_recipes(legacy)) if reason
+                  else self.generate(legacy, manifest))
+        self.results.append(dict(legacy=str(legacy), **result))
+        logging.info('music overlap: %s: %s', legacy.name, result)
+        try:
+            output.report(output.sidecar(legacy, '.txtp.overlap-result.json'), result)
+        except (OSError, ValueError) as exc:
+            logging.warning('music overlap result not written: %s', exc)
         return result
+
+    def write_duplicate(self, directory, name, manifest, reason=None):
+        # Do not touch the legacy writer's counters, tags or output names.
+        base = output.duplicate_base(directory, name, manifest)
+        key = (str(base.parent.resolve()), base.name)
+        if key in self.duplicate_attempts:
+            return
+        self.duplicate_attempts.add(key)
+        base.parent.mkdir(parents=True, exist_ok=True)
+        overlap.write_manifest(base, manifest)
+        return self.write(base, manifest, reason)
+
+    def finish(self, directory):
+        from collections import Counter
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        summary = dict(counts=dict(Counter(r['status'] for r in self.results)),
+                       skipped_reasons=dict(Counter(r['reason'] for r in self.results if r['status']=='skipped')),
+                       results=self.results)
+        output.report(directory / '!music-overlap-summary.json', summary)
+        logging.info('music overlap summary: %s', summary['counts'])
+        return summary

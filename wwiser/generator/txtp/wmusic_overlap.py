@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import wmusic_timeline, wmusic_clips
+from . import wmusic_timeline, wmusic_clips, wmusic_output
 
 ANY = 0xffffffff
 
@@ -59,6 +59,7 @@ def capture(root, issues=()):
             s = n.sound
             src = s.source
             d['clip'] = dict(media=src.tid if src else None,
+                             bank=src.nsrc.get_root().get_id() if src and src.nsrc else None,
                              extension=src.extension if src else None,
                              play=s.fpa, begin=s.fbt, end=s.fet,
                              duration=s.fsd, automation=bool(s.automations),
@@ -85,8 +86,7 @@ def capture(root, issues=()):
 
 
 def write_manifest(outname, data):
-    with open(str(outname) + '.overlap.json', 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=2, allow_nan=False)
+    wmusic_output.report(wmusic_output.sidecar(outname, '.txtp.overlap.json'), data)
 
 
 def check_manifest(manifest):
@@ -164,6 +164,10 @@ def frames(ms, rate):
     return round(ms * rate / 1000)
 
 
+def media_key(clip):
+    return (clip['bank'], clip['media']) if clip.get('bank') is not None else clip['media']
+
+
 def segment_clips(segment):
     return segment['clips'] if 'clips' in segment else [segment['clip']]
 
@@ -177,13 +181,13 @@ def prepare(segment, media):
             return _prepare_simple(segment, media)
         except ValueError:
             pass
-    return wmusic_clips.prepare(segment, media, frames)
+    return wmusic_clips.prepare(segment, media, frames, media_key)
 
 
 def _prepare_simple(segment, media):
     """Media info: path, sample rate, channels, decoded sample count."""
     c = segment_clips(segment)[0]
-    m = media[c['media']]
+    m = media[media_key(c)]
     rate = m['rate']
     if rate <= 0 or m['samples'] <= 0:
         raise ValueError("invalid media metadata")
@@ -355,16 +359,10 @@ def main():
         manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
         if manifest.get('schema') != 2:
             raise ValueError('regenerate metadata with the current wwiser before scheduling')
-        mapping = json.loads(args.media_map.read_text(encoding='utf-8')) if args.media_map else {}
+        from .wmusic_auto import AutoOverlap
+        resolver = AutoOverlap(args.media_dir, args.cli, media_map=args.media_map)
         rules, segments = select(manifest, args.playlist, args.segments)
-        media = {}
-        for c in (c for s in segments for c in segment_clips(s)):
-            mid = c['media']
-            if mid not in media:
-                path = args.media_dir / mapping.get(str(mid), '%d.%s' % (mid, c['extension']))
-                if not path.is_file():
-                    raise ValueError("missing media: " + str(path))
-                media[mid] = probe(args.cli, path.resolve())
+        media = resolver.resolve_media(segments)
         windows = schedule([prepare(s, media) for s in segments], rules, args.loop, args.loop_from-1)
         recipe = txtp(windows, args.output, args.loop)
         with args.output.open('x', encoding='utf-8') as f:

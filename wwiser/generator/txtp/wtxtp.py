@@ -158,6 +158,24 @@ class Txtp(object):
 
         self._write_txtp(printer)
 
+    def _write_overlap_duplicate(self, name):
+        auto = getattr(self.txtpcache, 'music_overlap_auto', None)
+        if not auto or not self._overlap_manifest or self.txtpcache.no_txtp:
+            return
+        try:
+            # Use a separate renamer instance so legacy stats and skip state
+            # are untouched. Respect the user's explicit exclusion rules.
+            import copy
+            renamer = copy.copy(self.txtpcache.renamer)
+            renamed = renamer.apply_renames(name)
+            if renamer.skip:
+                return
+            outdir = self.txtpcache.locator.get_txtp_fullpath(self._node)
+            reason = "selectable/external variant unsupported" if self.selected or self.external_path else None
+            auto.write_duplicate(outdir or '.', renamed, self._overlap_manifest, reason)
+        except Exception as exc:
+            logging.warning("music overlap duplicate output failed: %s", exc)
+
     # main write
     def _write_txtp(self, printer):
         # Some games have GS combos and events that end up being the same (ex. Nier Automata, Bayonetta 2).
@@ -189,11 +207,13 @@ class Txtp(object):
 
         if not is_newtxtp and not is_newname: # fake dupe
             self.txtpcache.stats.unregister_dupe(texthash)
+            self._write_overlap_duplicate(name)
             return
 
         if not is_newtxtp and not self.txtpcache.dupes: #regular dupe
             if is_newname:
                 logging.debug("txtp: ignore '%s' (repeat of %s)", name, texthash)
+            self._write_overlap_duplicate(name)
             return False
         
         if not is_newtxtp: # dupe mark
@@ -228,10 +248,8 @@ class Txtp(object):
             auto = getattr(self.txtpcache, 'music_overlap_auto', None)
             if auto:
                 try:
-                    if self.selected or self.external_path:
-                        logging.info("music overlap: skip selectable/external variant: %s", outname)
-                    else:
-                        auto.write(outname, self._overlap_manifest)
+                    reason = "selectable/external variant unsupported" if self.selected or self.external_path else None
+                    auto.write(outname, self._overlap_manifest, reason)
                 except Exception as exc:
                     logging.warning("music overlap automatic output failed: %s", exc)
         return

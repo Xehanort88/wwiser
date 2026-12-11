@@ -222,6 +222,12 @@ class Generator(object):
             logging.info("generator: elapsed %fs", elapsed)
 
             self._report()
+            auto = getattr(self._txtpcache, 'music_overlap_auto', None)
+            if auto:
+                try:
+                    auto.finish(self._txtpcache.locator.get_txtp_rootpath() or '.')
+                except (OSError, ValueError) as exc:
+                    logging.warning('music overlap summary unavailable: %s', exc)
 
         except Exception: # as e
             logging.warning("generator: PROCESS ERROR! (report)")

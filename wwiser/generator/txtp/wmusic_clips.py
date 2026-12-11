@@ -3,9 +3,9 @@
 MAX_PIECES = 512
 
 
-def prepare(segment, media, frames):
+def prepare(segment, media, frames, media_key=lambda c: c['media']):
     clips = segment['clips']
-    formats = {(media[c['media']]['rate'], media[c['media']]['channels']) for c in clips}
+    formats = {(media[media_key(c)]['rate'], media[media_key(c)]['channels']) for c in clips}
     if len(formats) != 1:
         raise ValueError('mixed clip sample rates or channel counts')
     rate, channels = next(iter(formats))
@@ -16,7 +16,7 @@ def prepare(segment, media, frames):
         raise ValueError('invalid segment cues')
     prepared = []
     for c in clips:
-        m = media[c['media']]
+        m = media[media_key(c)]
         source_start = frames(c['begin'], rate)
         declared_end = frames(c['duration'] + c['end'], rate)
         start = frames(c['play'] + c['begin'], rate)
