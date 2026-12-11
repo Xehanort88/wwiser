@@ -49,7 +49,8 @@ def capture(root):
         c = n.config
         d = dict(type=n.type, bank=c.bank_id, segment=c.segment_id,
                  playlist=c.playlist_id, duration=c.duration, entry=c.entry,
-                 exit=c.exit, loop=c.loop, gain=c.gain, delay=c.delay,
+                 exit=c.exit, loop=c.loop, loop_range=c.loop_range,
+                 gain=c.gain, delay=c.delay,
                  dynamic=bool(c.crossfaded or c.silenced or c.silenced_default),
                  event=bool(c.playevent), switch=c.switch_rules is not None)
         if c.rules is not None:

@@ -214,6 +214,15 @@ class Txtp(object):
                 wmusic_overlap.write_manifest(outname, self._overlap_manifest)
             except Exception as exc:
                 logging.warning("music overlap metadata not written: %s", exc)
+            auto = getattr(self.txtpcache, 'music_overlap_auto', None)
+            if auto:
+                try:
+                    if self.selected or self.external_path:
+                        logging.info("music overlap: skip selectable/external variant: %s", outname)
+                    else:
+                        auto.write(outname, self._overlap_manifest)
+                except Exception as exc:
+                    logging.warning("music overlap automatic output failed: %s", exc)
         return
 
     #--------------------------------------------------------------------------

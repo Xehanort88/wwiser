@@ -305,6 +305,11 @@ class RN_CAkMusicRanSeqCntr(RN_CAkHircNode):
 
             iconfig = hnode_misc.NodeConfig()
             iconfig.loop = item.loop
+            if getattr(txtp.txtpcache, 'music_overlap', False):
+                iconfig.loop_range = tuple(
+                    field.value() for field in
+                    (item.nitem.find1(name='LoopMin'), item.nitem.find1(name='LoopMax'))
+                    if field is not None)
 
             txtp.info.next(item.nitem, item.fields)
             #leaf node uses -1 in newer versions, sid in older (ex. Enslaved)

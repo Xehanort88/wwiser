@@ -41,3 +41,30 @@ Do not mistake unit tests or generated sample coordinates for a new PCM comparis
 
 Use local media only. Never commit banks, WEMs, PCCs, extracted audio, generated
 manifests or game-specific regression data.
+
+
+## Automatic generation (experimental)
+
+In the GUI, load banks as usual, scroll to **Music overlap (experimental)**,
+enable **Automatic overlap listening arrangements**, browse for your local
+extracted media folder and vgmstream CLI, and click **Generate TXTP**.
+Use the optional media-ID map for descriptive filenames.
+
+Or use the CLI:
+
+    python wwiser.py "Game/Banks/*.bnk" -g -gd --music-overlap-auto --overlap-media-dir "Game/WEM" --overlap-decoder "path/to/vgmstream-cli.exe"
+
+An optional `--overlap-media-map` takes a local JSON object mapping IDs to
+relative media filenames. Duplicate numeric files are rejected unless mapped.
+An explicit `--overlap-ordered-random` (also available in the GUI) permits
+fixed-order continuous-random auditions, not authentic shuffle simulation.
+
+Generated siblings are `.overlap.txtp` or
+`.overlap-ordered-audition.txtp`. Each attempted playlist gets a
+`.txtp.overlap-result.json` describing success or fallback. Existing
+overlap recipes are never overwritten. Standard TXTP and metadata are retained.
+Single finite segments without transitions, gain/delay/state, ambiguous or
+parallel playlists, switch ancestry, step selection, variable loop counts,
+entries after an infinite loop, and unsupported rule/media types are skipped.
+Select a playlist directly when the event tree contains multiple branches.
+The GUI and bank-to-audio integration still require local validation.

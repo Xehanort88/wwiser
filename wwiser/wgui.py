@@ -367,6 +367,21 @@ class Gui(object):
         self._fields['txtp_volume'].set('*')
 
 
+        frame = ttk.Labelframe(cframe, text='Music overlap (experimental)')
+        frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, **self.style.pads_labeltext)
+        self._chk('music_overlap_auto', frame, "Automatic overlap listening arrangements (keep normal TXTP)").grid(row=0, column=0, columnspan=3, sticky=tk.W)
+        self._chk('overlap_ordered_random', frame, "Allow fixed-order auditions of random playlists (not runtime shuffle)").grid(row=1, column=0, columnspan=3, sticky=tk.W)
+        for row, field, label, directory in (
+            (2, 'overlap_media_dir', 'Extracted music folder:', True),
+            (3, 'overlap_decoder', 'vgmstream CLI:', False),
+            (4, 'overlap_media_map', 'Media ID map (optional):', False),
+        ):
+            box = self._box(field, frame, label, None, width=45)
+            box[0].grid(row=row, column=0, sticky=tk.E)
+            box[1].grid(row=row, column=1, sticky=tk.W)
+            self._btn(frame, "Browse...", lambda f=field, d=directory:
+                      self._browse_overlap(f, d)).grid(row=row, column=2, sticky=tk.W)
+
         frame = ttk.Labelframe(cframe, text='State')
         frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, **self.style.pads_labeltext)
         frame.grid_columnconfigure(0, minsize=80) #weight 2 = x2 of others
@@ -498,6 +513,14 @@ class Gui(object):
 
 
     #----------------------------------------------------------------------
+
+    def _browse_overlap(self, field, directory):
+        if directory:
+            path = filedialog.askdirectory(parent=self.root)
+        else:
+            path = filedialog.askopenfilename(parent=self.root)
+        if path:
+            self._fields[field].set(path)
 
     def _setup_log(self):
         self._sep(self.root).pack(side=tk.TOP, fill=tk.X, pady=5)
@@ -927,6 +950,10 @@ class Gui(object):
             generator.set_x_include_fx( self._get_item('txtp_x_include_fx') )
 
             generator.set_tags(tags)
+            if self._get_item('music_overlap_auto'):
+                generator.set_music_overlap_auto(self._get_item('overlap_media_dir'),
+                    self._get_item('overlap_decoder'), self._get_item('overlap_ordered_random'),
+                    self._get_item('overlap_media_map'))
 
             generator.generate()
 
