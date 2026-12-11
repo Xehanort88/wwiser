@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from . import wmusic_timeline
+
 ANY = 0xffffffff
 
 
@@ -63,6 +65,17 @@ def capture(root):
                                               s.unreachable or not src or
                                               src.plugin_id is not None or
                                               src.plugin_external or src.plugin_wmid))
+            # Use the existing wwiser envelope conversion before simplification.
+            # Only supported volume/fade automation is carried into the audition.
+            if s.automations and src and src.version:
+                allowed = (0, 3, 4) if src.version >= 112 else (0, 2, 3)
+                if all(a.type in allowed and len(a.points) >= 2
+                       and all(p.interp in range(10) for p in a.points)
+                       and all(p.time <= q.time for p, q in zip(a.points, a.points[1:]))
+                       for a in s.automations):
+                    d['clip']['envelopes'] = [dict(vol1=e.vol1, vol2=e.vol2,
+                        shape=e.shape, time1=e.time1, time2=e.time2)
+                        for e in n.envelopelist.items()] if n.envelopelist else []
         d['children'] = [node(ch) for ch in n.children]
         return d
     def contains(n):
@@ -122,8 +135,10 @@ def select(manifest, playlist, ids):
                for n in nodes):
             raise ValueError("unsupported segment path")
         clips = [n['clip'] for n in nodes if 'clip' in n]
-        if len(clips) != 1 or clips[0]['unsupported'] or clips[0]['automation']:
-            raise ValueError("only one plain, non-automated clip per segment")
+        if len(clips) != 1 or clips[0]['unsupported']:
+            raise ValueError("only one supported clip per segment")
+        if clips[0]['automation'] and 'envelopes' not in clips[0]:
+            raise ValueError("unsupported or old-schema clip automation")
         segments.append(dict(id=sid, duration=s['duration'], entry=s['entry'],
                              exit=s['exit'], clip=clips[0]))
     return p['rules'], segments
@@ -150,13 +165,19 @@ def prepare(segment, media):
             or c['end'] > 0 or abs(frames(c['duration'], rate) - m['samples']) > 1
             or begin + t > min(m['samples'], frames(c['duration'] + c['end'], rate))):
         raise ValueError("unsupported clip trim, duration or repetition")
-    return dict(id=segment['id'], t=t, e=e, x=x, begin=begin, **m)
+    envelopes = c.get('envelopes', [])
+    if c.get('automation') and 'envelopes' not in c:
+        raise ValueError("missing automation data")
+    if envelopes and begin != 0:
+        raise ValueError("automated source begin trim not validated")
+    return dict(id=segment['id'], t=t, e=e, x=x, begin=begin,
+                envelopes=envelopes, **m)
 
 
-def schedule(segments, rules, loop=False):
+def schedule(segments, rules, loop=False, loop_from=0):
     """Return windows of (segment, local begin, local end, output pad).
-    Finite sequences are layered at absolute positions. Loop mode supports
-    a single repeated segment and refuses tails longer than one period.
+    Finite sequences use absolute positions. Loop mode supports a finite
+    prefix followed by a repeating sequence, including multi-cycle tails.
     """
     if not segments:
         raise ValueError("empty sequence")
@@ -165,24 +186,14 @@ def schedule(segments, rules, loop=False):
             raise ValueError("invalid prepared cues")
     if len({(s['rate'], s['channels']) for s in segments}) != 1:
         raise ValueError("mixed sample rates or channel counts")
+    if segments[0]['rate'] <= 0:
+        raise ValueError("invalid rate")
     if segments[0]['channels'] != 2:
         raise ValueError("initial implementation supports stereo only")
     if loop:
-        if len(segments) != 1:
-            raise ValueError("only self loops supported")
-        s = segments[0]
-        post, pre = edge(rules, s['id'], s['id'])
-        d = s['x'] - s['e']
-        start = 0 if pre else s['e']
-        intro = d + start
-        end = s['t'] if post else s['x']
-        tail = end - intro
-        if tail > d:
-            raise ValueError("overlap spans more than one loop period")
-        steady = [(s, start, start + d, 0)]
-        if tail > 0:
-            steady.insert(0, (s, intro, end, 0))
-        return [[(s, 0, intro, 0)], steady]
+        return wmusic_timeline.repeating(segments, lambda a,b: edge(rules,a,b), loop_from)
+    if loop_from:
+        raise ValueError("loop_from requires loop mode")
     origins = [0]
     begins = [0]
     ends = []
@@ -199,6 +210,24 @@ def schedule(segments, rules, loop=False):
     return [spans]
 
 
+def envelope_commands(envelopes):
+    def decimal(v):
+        text = str(float(v))
+        return format(v, '.10f') if 'e' in text.lower() else text
+    mods = []
+    for e in envelopes:
+        vals = [e[k] for k in ('vol1', 'vol2', 'time1', 'time2')]
+        if any(not math.isfinite(v) or v < 0 for v in vals) or e['shape'] not in ('L','P','H','T','Q','p','E'):
+            raise ValueError("unsupported envelope values")
+        a,b,start,length = vals
+        mods.append(" #m0^%s~%s=%s@-1~%s+%s~-1" %
+                    (decimal(a), decimal(b), e['shape'], decimal(start), decimal(length)))
+    result = ''.join(mods)
+    if len(result) > 1000:
+        raise ValueError("automation command budget exceeded")
+    return result
+
+
 def txtp(windows, output, loop=False):
     lines = []
     for spans in windows:
@@ -206,10 +235,21 @@ def txtp(windows, output, loop=False):
             name = os.path.relpath(s['path'], Path(output).resolve().parent)
             if any(ch in name for ch in ('#', '\n', '\r')) or name.startswith(('?', 'group =', 'mode =')):
                 raise ValueError("unsafe TXTP media name")
-            lines.append("%s #i #B %d #r %d" %
-                         (name, s['begin'] + end, s['begin'] + begin))
-            if pad:
-                lines.append("group = -S1 #p %d" % pad)
+            envelopes = s.get('envelopes', [])
+            if envelopes:
+                if s['begin']:
+                    raise ValueError("automated source begin trim not validated")
+                mods = envelope_commands(envelopes)
+                lines.append("%s #i #B %d%s" % (name, end, mods))
+                # Trim at group level so the fade clock remains at clip origin.
+                if begin or pad:
+                    lines.append("group = -S1" + (" #r %d" % begin if begin else "")
+                                 + (" #p %d" % pad if pad else ""))
+            else:
+                lines.append("%s #i #B %d #r %d" %
+                             (name, s['begin'] + end, s['begin'] + begin))
+                if pad:
+                    lines.append("group = -S1 #p %d" % pad)
         if len(spans) > 1:
             lines.append("group = -L%d #@layer-v" % len(spans))
     lines.append("mode = segments")
@@ -243,6 +283,8 @@ def main():
     p.add_argument('--cli', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--loop', action='store_true')
+    p.add_argument('--loop-from', type=int, default=1,
+                   help='1-based first repeating segment (requires --loop)')
     args = p.parse_args()
     try:
         manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
@@ -257,7 +299,7 @@ def main():
                 if not path.is_file():
                     raise ValueError("missing media: " + str(path))
                 media[mid] = probe(args.cli, path.resolve())
-        windows = schedule([prepare(s, media) for s in segments], rules, args.loop)
+        windows = schedule([prepare(s, media) for s in segments], rules, args.loop, args.loop_from-1)
         recipe = txtp(windows, args.output, args.loop)
         with args.output.open('x', encoding='utf-8') as f:
             f.write(recipe)

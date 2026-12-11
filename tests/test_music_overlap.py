@@ -75,7 +75,7 @@ class OverlapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 w.schedule(args, [rule()])
         with self.assertRaises(ValueError):
-            w.schedule([seg(t=250)], [rule()], True)
+            w.schedule([seg(t=50000)], [rule()], True)
 
     def test_mixed_media(self):
         for b in (seg(2, rate=48000), seg(2, channels=1)):

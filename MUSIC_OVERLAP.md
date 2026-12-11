@@ -13,15 +13,25 @@ To create a separate recipe from one of the exported manifests:
 
     python -m wwiser.generator.txtp.wmusic_overlap INPUT.txtp.overlap.json --playlist PLAYLIST_ID --segments SOURCE_SEGMENT_ID DEST_SEGMENT_ID --media-dir LOCAL_MEDIA_DIRECTORY --cli VGMSTREAM_CLI --output audition.txtp
 
-Use a single segment ID and add `--loop` for a repeating audition.
+Use `--loop` to repeat the entire selected sequence. Add `--loop-from N`
+(1-based position in `--segments`) to play the preceding entries once.
+For example, `--segments 11 22 33 --loop --loop-from 2` plays 11 once,
+then repeats 22, 33. A warm-up window retains the appropriate predecessor
+and all surviving tails before the steady-state loop begins.
 IDs refer to HIRC segments rather than WEM IDs. An optional local
 `--media-map` JSON object maps numerical media IDs to filenames relative
 to the media directory. Put output and media on the same drive.
 
 The scheduler supports explicitly chosen finite sequences and single-segment
-loops, a unique direct playlist rule, exit-to-entry sync, zero transition fades,
-stereo sources of equal decoded sample rate, and one non-automated clip spanning
-each segment with no source repetition. It does not reproduce random choices or
+loops and repeating multi-segment sequences with optional one-shot prefix,
+a unique direct playlist rule, exit-to-entry sync, zero transition fades,
+stereo sources of equal decoded sample rate, and one supported clip spanning
+each segment with no source repetition. Supported volume/fade automation uses
+existing wwiser envelope conversion, with window trims at group level. It
+requires a zero source begin trim and newly exported manifests containing the
+envelopes. Non-volume automation remains unsupported. Timeline budgets are
+256 instances and 32 layers per periodic window; larger cases are refused.
+No new PCM decoder validation is implied for these extensions. It does not reproduce random choices or
 infer cross-playlist/switch transitions, ancestor-rule precedence, start/stop
 behavior, bridges, marker filters, jump targets, or inherited state behavior.
 Ambiguous rules and unsupported cases are rejected. The original TXTP is retained.
