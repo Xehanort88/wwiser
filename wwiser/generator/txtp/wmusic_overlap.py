@@ -195,7 +195,7 @@ def select(manifest, playlist, ids):
             raise ValueError("unsupported or missing clip")
         if any(c['automation'] and 'envelopes' not in c for c in clips):
             raise ValueError("unsupported or old-schema clip automation")
-        item = dict(id=sid, duration=s['duration'], entry=s['entry'],
+        item = dict(id=sid, bank=s['bank'], duration=s['duration'], entry=s['entry'],
                     exit=s['exit'], clips=clips)
         if len(clips) == 1:
             item['clip'] = clips[0]
@@ -232,6 +232,8 @@ def prepare(segment, media):
                 pass
         if result is None:
             result = wmusic_clips.prepare(segment, media, frames, media_key)
+    if segment.get('bank') is not None:
+        result['bank'] = segment['bank']
     if segment.get('initial_delay_ms'):
         result['initial_delay'] = frames(segment['initial_delay_ms'], result['rate'])
     return result

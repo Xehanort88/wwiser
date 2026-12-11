@@ -289,3 +289,8 @@ fade candidate remain unsupported. Both offset models and last serialized
 match remain explicit manual hypotheses; automatic generation is unchanged.
 The new tests use independent linear PCM products and seek/reset checks.
 No original-game runtime equivalence is claimed.
+
+A separate PCM oracle covers a one-shot prefix followed by two repeating
+segments, including an inbound fade extending across the first nominal
+loop boundary, distinct wrap offsets, overlapping outgoing fades and long
+tails. It checks exact frame counts, samplewise products, seeking and reset.

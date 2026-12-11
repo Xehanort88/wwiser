@@ -61,3 +61,30 @@ class InstanceTests(unittest.TestCase):
         with self.assertRaises(ValueError): w.schedule([seg()],[r],True)
         with self.assertRaises(ValueError): f.schedule([seg()],[r,rule((0,),(1,))],True,'end')
         with self.assertRaises(ValueError): f.schedule([seg()],[r],True,'end',1)
+
+    def test_reused_id_different_neighbours(self):
+        a,b,c=seg(bank=42),seg(2,bank=42),seg(3,bank=42)
+        rules=[rule((1,),(2,),source_fade=[10,10,4]),
+               rule((2,),(1,),dest_fade=[10,0,4]),
+               rule((1,),(3,),source_fade=[20,10,4])]
+        spans=f.schedule([a,b,a,c],rules,False,'end')[0]
+        first,again=spans[0][0],spans[2][0]
+        self.assertEqual((first['bank'],first['id']),(again['bank'],again['id']))
+        self.assertNotEqual(first['occurrence'],again['occurrence'])
+        self.assertNotIn('transition_fade_in',first)
+        self.assertEqual(first['transition_fade'],(100,10,'T'))
+        self.assertEqual(again['transition_fade_in'],(0,10,'T'))
+        self.assertEqual(again['transition_fade'],(90,20,'T'))
+        self.assertNotIn('transition_fade',a)
+
+    def test_source_only_reference_form_unchanged(self):
+        windows=f.schedule([seg()],[rule(source_fade=[10,10,7])],True,'end')
+        self.assertEqual(w.txtp(windows,'out.txtp',True),(
+            'source1.wem #i #B 95 #m0^1.0~0.0=P@-1~105+10~-1\n'
+            'group = -S1 #r 5\n'
+            'source1.wem #i #B 115 #m0^1.0~0.0=P@-1~105+10~-1\n'
+            'group = -S1 #r 95\n'
+            'source1.wem #i #B 95 #m0^1.0~0.0=P@-1~105+10~-1\n'
+            'group = -S1 #r 5\n'
+            'group = -L2 #@layer-v\n'
+            'mode = segments\nloop_start_segment = 2\nloop_end_segment = 2\n'))

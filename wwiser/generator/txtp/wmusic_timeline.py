@@ -32,7 +32,7 @@ def repeating(segments, edge, loop_from=0, instance_factory=None):
             item = instance_factory(s, incoming, outgoing) if instance_factory else s
             begin = 0 if incoming is None or incoming[1] else s['e']
             end = item['t'] if outgoing[0] else s['x']
-            if begin >= end:
+            if instance_factory and begin >= end:
                 raise ValueError("empty periodic instance")
             return item, origin, begin, end
         first = variant(incoming)

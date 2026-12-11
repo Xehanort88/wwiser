@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 import unittest
 from test_music_decoder import CLI, write_pcm, read_pcm
-from test_music_decoder_extended import ExtendedPCMTests
+import test_music_decoder_extended as extended
 from test_music_overlap import rule
 from test_music_clips import clip, segment
 from wwiser.generator.txtp import wmusic_overlap as w, wmusic_fades as f
@@ -15,8 +15,8 @@ def ramp(i,start,end):
 
 @unittest.skipUnless(CLI,'set VGMSTREAM_CLI for real PCM decoder tests')
 class InstancePCMTests(unittest.TestCase):
-    render=ExtendedPCMTests.render
-    compare=ExtendedPCMTests.compare
+    render=extended.ExtendedPCMTests.render
+    compare=extended.ExtendedPCMTests.compare
 
     def test_finite_middle_product_automation_and_gain(self):
         # A/B/C start at 0/48/96. B's inbound fade at local 48..144,
@@ -87,3 +87,39 @@ class InstancePCMTests(unittest.TestCase):
                        [rule(dest_fade=[2,0,4])],False,'start')
             actual,_=self.render(root,windows)
             self.compare(actual,expected,tolerance=3)
+
+    def test_prefix_and_two_segment_loop_with_long_inbound_fade(self):
+        # Independent entry clock: A=0, B=48, C=144, repeat every 144.
+        # B's first incoming fade lasts until absolute sample 384, later
+        # incoming fades end at local 96. The startup/steady cut is 480.
+        # The outgoing B fade ends at local 384, truncating its long tail.
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t); info={}
+            for mid,amp,count in ((1,240,192),(2,960,480),(3,480,192)):
+                path=root/('%d.wav'%mid);write_pcm(path,[(amp,-amp)]*count)
+                info[mid]=w.probe(CLI,path)
+            items=[segment(clip(1,duration=4),id=1,duration=4,entry=1,exit=2),
+                   segment(clip(2,duration=10),id=2,duration=10,entry=1,exit=3),
+                   segment(clip(3,duration=4),id=3,duration=4,entry=1,exit=2)]
+            rules=[rule((1,),(2,),source_fade=[1,0,4],dest_fade=[6,0,4]),
+                   rule((2,),(3,),source_fade=[4,1,4],dest_fade=[1,0,4]),
+                   rule((3,),(2,),source_fade=[1,0,4],dest_fade=[1.5,-.5,4])]
+            windows=f.schedule([w.prepare(s,info) for s in items],rules,True,'start',1)
+            self.assertEqual([max(e-b+p for _,b,e,p in window) for window in windows],[480,144])
+            expected=[]
+            for p in range(768):
+                val=240*(1-ramp(p,96,144)) if p<144 else 0
+                for k in range(5):
+                    q=p-(48+144*k)
+                    if 0<=q<384:
+                        val+=960*ramp(q,48 if k==0 else 24,336 if k==0 else 96)*(1-ramp(q,192,384))
+                    q=p-(144+144*k)
+                    if 0<=q<144:
+                        val+=480*ramp(q,48,96)*(1-ramp(q,96,144))
+                expected.append((round(val),round(-val)))
+            actual,out=self.render(root,windows,True,('-r',))
+            self.compare(actual,expected,tolerance=4)
+            self.compare(read_pcm(Path(str(out)+'.reset.wav')),expected,tolerance=4)
+            for pos in (47,48,143,144,383,384,479,480,481,623,624,625):
+                actual,_=self.render(root,windows,True,('-k',str(pos)),name='seek'+str(pos))
+                self.compare(actual,expected[pos:],tolerance=4)
