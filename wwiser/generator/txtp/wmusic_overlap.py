@@ -492,7 +492,7 @@ def main():
             from . import wmusic_fades
             if not args.output.name.endswith('-fade-candidate.txtp'):
                 raise ValueError('fade candidate requires output ending -fade-candidate.txtp')
-            records = (wmusic_bridges.load_registry(json.loads(args.bridge_records.read_text(encoding='utf-8')))
+            records = (wmusic_bridges.load_registry(json.loads(args.bridge_records.read_text(encoding='utf-8')),manifest)
                        if args.bridge_records else {})
             segments,rules,loop_from,bridged = wmusic_bridges.plan(
                 segments,rules,args.loop,loop_from,records,fade_model=args.fade_offset_model)

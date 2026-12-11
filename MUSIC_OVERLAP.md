@@ -321,3 +321,9 @@ explicit hypothesis, not an automatic default. The registry contains
 metadata only, no audio; keep it local. Existing listening recipes are
 exclusive-created and never overwritten. No decoder modification needed
 for the tested linear candidates.
+
+The registry stores deterministic fingerprints of its deferred playlist
+manifests. The manual CLI rejects a registry not associated with the
+selected manifest; a subsequent completed run with no captured bridges
+clears the tool-owned registry if present. Fingerprints do not prove that
+original bank or media bytes are unchanged; regenerate after changing them.

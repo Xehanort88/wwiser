@@ -228,6 +228,7 @@ class AutoOverlap:
     def finish(self, directory):
         from collections import Counter
         self.finishing = True
+        bridge_manifests = [manifest for _,manifest in self.deferred]
         for legacy,manifest in self.deferred:
             self.write(legacy,manifest)
         self.deferred.clear()
@@ -237,8 +238,8 @@ class AutoOverlap:
                        skipped_reasons=dict(Counter(r['reason'] for r in self.results if r['status']=='skipped')),
                        results=self.results)
         output.report(directory / '!music-overlap-summary.json', summary)
-        if self.bridge_records:
-            output.report(directory / '!music-overlap-bridges.json',
-                          bridges.registry_data(self.bridge_records))
+        registry = directory / '!music-overlap-bridges.json'
+        if self.bridge_records or registry.exists():
+            output.report(registry, bridges.registry_data(self.bridge_records,bridge_manifests))
         logging.info('music overlap summary: %s', summary['counts'])
         return summary

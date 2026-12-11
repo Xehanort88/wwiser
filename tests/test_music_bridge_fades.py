@@ -73,7 +73,7 @@ class BridgeFadeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t); (root/'decoder').touch()
             for i in (1,2,3): (root/('%d.wem'%i)).touch()
-            m=manifest(leaf(1),leaf(2))
+            m=manifest(leaf(1),leaf(2)); m['schema']=2
             m['tree']['rules']=[brule(fade_in=[10,0,4],fade_out=[10,10,4])]
             tr=leaf(3)['children'][0];tr.update(duration=120,entry=10,exit=10)
             auto=a.AutoOverlap(root,root/'decoder')
@@ -97,3 +97,12 @@ class BridgeFadeTests(unittest.TestCase):
                     self.assertIn('#m0^1.0~0.0=T',target.read_text())
                     with self.assertRaises(SystemExit): w.main()
                 self.assertEqual(legacy.read_text(),'legacy')
+                stale=dict(m,issues=['different render'])
+                with self.assertRaises(ValueError):
+                    b.load_registry(json.loads(registry.read_text()),stale)
+                # A subsequent run with no transition captures must not
+                # silently leave the old registry usable in this directory.
+                a.AutoOverlap(root,root/'decoder').finish(root)
+                self.assertEqual(b.load_registry(json.loads(registry.read_text())),{})
+                with self.assertRaises(ValueError):
+                    b.load_registry(json.loads(registry.read_text()),m)

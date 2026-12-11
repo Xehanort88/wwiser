@@ -3,7 +3,7 @@
 Automatic callers retain conservative zero-fade planning. Explicit manual
 fade candidates may use the stated offset and last-match hypotheses.
 """
-from . import wmusic_overlap as w
+from . import wmusic_overlap as w, wmusic_output as output
 
 
 def referenced(manifest):
@@ -130,15 +130,20 @@ def plan(segments, rules, loop, loop_from, records, *, fade_model=None):
     return expanded,direct,positions[loop_from]-1,True
 
 
-def registry_data(records):
+def registry_data(records, manifests=()):
     """Local operational sidecar; preserve ambiguous and unsafe variants."""
-    return dict(schema=1, bridges=[dict(bank=bank,segment=sid,variants=variants)
-                                  for (bank,sid),variants in sorted(records.items())])
+    return dict(schema=1, playlists=sorted({output.digest(m) for m in manifests}),
+                bridges=[dict(bank=bank,segment=sid,variants=variants)
+                         for (bank,sid),variants in sorted(records.items())])
 
 
-def load_registry(data):
+def load_registry(data, manifest=None):
     if not isinstance(data,dict) or data.get('schema') != 1 or not isinstance(data.get('bridges'),list):
         raise ValueError('invalid bridge registry schema')
+    if manifest is not None:
+        playlists=data.get('playlists')
+        if not isinstance(playlists,list) or output.digest(manifest) not in playlists:
+            raise ValueError('bridge registry does not match the captured playlist manifest')
     records={}
     for row in data['bridges']:
         if not isinstance(row,dict):
