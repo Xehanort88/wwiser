@@ -27,9 +27,10 @@ class FadeTests(unittest.TestCase):
         self.assertIn('loop_start_segment = 2',txt)
 
     def test_unsupported(self):
-        for kw in (dict(source_fade=[0,10,7]),dict(source_fade=[10,100,7]),dict(source_fade=[10,-20,7]),dict(source_fade=[10,10,9]),dict(bridge=1,source_fade=[10,10,7]),dict(dest_fade=[5,0,4],source_fade=[10,10,7])):
+        for kw in (dict(source_fade=[0,10,7]),dict(source_fade=[10,100,7]),dict(source_fade=[10,-20,7]),dict(source_fade=[10,10,9]),dict(bridge=1,source_fade=[10,10,7]),dict(dest_fade=[15,0,4],source_fade=[10,10,7])):
             with self.assertRaises(ValueError): f.schedule([seg()],[rule(**kw)],True,'end')
-        with self.assertRaises(ValueError): f.schedule([seg(gain_db=-3)],[rule(source_fade=[10,10,7])],True,'end')
+        text=w.txtp(f.schedule([seg(gain_db=-3)],[rule(source_fade=[10,10,7])],True,'end'),'out.txtp',True)
+        self.assertIn('#v -3dB\ngroup = -S1 #m0^1.0~0.0=P',text)
         with self.assertRaises(ValueError): f.schedule([seg()],[rule(source_fade=[10,10,7]),rule((0,),(1,))],True,'end')
 
     def test_finite_destination_and_source(self):

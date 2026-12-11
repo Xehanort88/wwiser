@@ -270,3 +270,22 @@ destination fades on repeating instances require a separate startup model
 and are still rejected. These hypotheses are not automatically selected.
 The decoder suite compares a linear dual-fade candidate with a gain stage
 against an independent synthetic PCM reference.
+
+
+## Instance-specific manual fade candidates
+
+The explicit fade-offset candidate now compiles each occurrence separately,
+including a finite sequence, a repeating sequence and an optional one-shot
+prefix (--loop-from). The initial occurrence has no incoming edge; the
+finite terminal occurrence has no outgoing edge. Later repetitions use the
+actual wrap rule. A changed incoming envelope extends startup warmup when
+necessary; the musical period remains the sum of entry-to-exit intervals.
+A segment may have both transition fades. Clip automation and gain and each
+transition envelope are rendered in separate nested mixer stages before
+the final window trim. Staggered clips are placed on the segment clock
+before transition envelopes. Source repetition combined with transition
+fades, bridges with fades, explicit start/stop rules and action delay in a
+fade candidate remain unsupported. Both offset models and last serialized
+match remain explicit manual hypotheses; automatic generation is unchanged.
+The new tests use independent linear PCM products and seek/reset checks.
+No original-game runtime equivalence is claimed.

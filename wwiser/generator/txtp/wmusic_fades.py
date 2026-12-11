@@ -6,54 +6,67 @@ SHAPES = {0:'E', 1:'p', 2:'p', 3:'Q', 4:'T', 5:'H', 6:'P', 7:'P', 8:'L'}
 IN_SHAPES = {0:'L', 1:'P', 2:'P', 3:'H', 4:'T', 5:'Q', 6:'p', 7:'p', 8:'E'}
 
 
-def schedule(segments, rules, loop, model):
-    """Restricted finite pair or self-loop, source fade ending at/after exit.
+def schedule(segments, rules, loop, model, loop_from=0):
+    """Compile explicit per-occurrence fade candidates on the segment clock.
 
-    The authoring UI's bottom-to-top priority is documented; the equivalence
-    of that order to the serialized array remains a hypothesis. Do not use
-    this resolver as the default. The source fade is measured in segment time.
+    Last serialized match and both offset anchors remain manual hypotheses.
+    Only direct exit/entry edges are accepted; no automatic caller uses this.
     """
-    if model not in ('start','end') or len(segments) != (1 if loop else 2):
-        raise ValueError('fade candidate supports finite pairs and self-loops only')
-    if any('clips' in s or s.get('initial_delay') for s in segments):
-        raise ValueError('fade candidate requires simple clips without delay')
-    if loop and any(s.get('envelopes') or s.get('gain_db') for s in segments):
-        raise ValueError('self-loop with layered gain/envelopes not yet validated')
-    src, dst = segments[0], segments[-1]
-    # Preserve the boundary rejection from the ordinary scheduler.
-    def matches(ids,sid):
-        return sid in ids or -1 in ids or w.ANY in ids
-    if any(0 in r['src'] and matches(r['dst'],src['id']) for r in rules) or (not loop and any(0 in r['dst'] and matches(r['src'],dst['id']) for r in rules)):
-        raise ValueError('explicit start/stop transition unsupported')
-    r = rules[w.resolve_rule(rules,src['id'],dst['id'],last_match=True)]
-    if r['sync'] != 7 or r['entry'] != 0 or r['bridge']:
-        raise ValueError('only direct exit/entry transitions supported')
-    source = r['source_fade']
-    dest = r['dest_fade']
-    if not any(source[:2]) and not any(dest[:2]):
-        raise ValueError('no authored fade on selected edge')
-    if loop and any(dest[:2]):
-        raise ValueError('self-loop destination fade requires distinct startup instance')
-    outgoing, incoming = dict(src), dict(dst)
-    if any(source[:2]):
-        if not r['post']:
-            raise ValueError('source fade requires post-exit enabled')
-        ms, offset, curve = source
-        duration = w.frames(ms,src['rate'])
-        anchor = src['x'] + w.frames(offset,src['rate'])
+    if model not in ('start','end') or not segments:
+        raise ValueError('invalid fade candidate model or sequence')
+    if any(s.get('initial_delay') for s in segments):
+        raise ValueError('fade candidate delay not validated')
+    found_fade = False
+
+    def resolve(src,dst):
+        nonlocal found_fade
+        index = w.resolve_rule(rules,src,dst,last_match=True)
+        r = rules[index]
+        if r['sync'] != 7 or r['entry'] != 0 or r['bridge']:
+            raise ValueError('only direct exit/entry transitions supported')
+        found_fade |= bool(any(r['source_fade'][:2]) or any(r['dest_fade'][:2]))
+        return bool(r['post']),bool(r['pre']),index
+
+    def envelope(s, fade, incoming):
+        ms,offset,curve = fade
+        duration = w.frames(ms,s['rate'])
+        anchor = s['e' if incoming else 'x'] + w.frames(offset,s['rate'])
         start = anchor-duration if model=='end' else anchor
-        end = start+duration
-        if duration <= 0 or start < src['e'] or start >= src['t'] or end < src['x'] or curve not in SHAPES:
-            raise ValueError('unsupported source fade window or curve')
-        outgoing.update(t=min(src['t'],end),transition_fade=(start,duration,SHAPES[curve]))
-    if any(dest[:2]):
-        ms, offset, curve = dest
-        duration = w.frames(ms,dst['rate'])
-        anchor = dst['e'] + w.frames(offset,dst['rate'])
-        start = anchor-duration if model=='end' else anchor
-        begin = 0 if r['pre'] else dst['e']
-        if duration <= 0 or start < begin or start+duration > dst['t'] or curve not in IN_SHAPES:
-            raise ValueError('unsupported destination fade window or curve')
-        incoming['transition_fade_in'] = (start,duration,IN_SHAPES[curve])
-    selected = dict(r,src=[src['id']],dst=[dst['id']],source_fade=[0,0,4],dest_fade=[0,0,4])
-    return w.schedule([outgoing] if loop else [outgoing,incoming],[selected],loop)
+        shapes = IN_SHAPES if incoming else SHAPES
+        if duration <= 0 or curve not in shapes:
+            raise ValueError('unsupported transition duration or curve')
+        return start,duration,shapes[curve]
+
+    def instance(s,incoming,outgoing):
+        item = dict(s, incoming_rule=incoming[2] if incoming else None,
+                    outgoing_rule=outgoing[2] if outgoing else None)
+        if incoming:
+            r = rules[incoming[2]]
+            fade = r['dest_fade']
+            if any(fade[:2]):
+                start,duration,shape = envelope(s,fade,True)
+                begin = 0 if incoming[1] else s['e']
+                if start < begin or start+duration > s['t']:
+                    raise ValueError('unsupported destination fade window')
+                item['transition_fade_in'] = start,duration,shape
+        if outgoing:
+            r = rules[outgoing[2]]
+            fade = r['source_fade']
+            if any(fade[:2]):
+                if not outgoing[0]:
+                    raise ValueError('source fade requires post-exit enabled')
+                start,duration,shape = envelope(s,fade,False)
+                end = start+duration
+                if start < s['e'] or start >= s['t'] or end < s['x']:
+                    raise ValueError('unsupported source fade window')
+                item.update(t=min(s['t'],end),transition_fade=(start,duration,shape))
+        if (item.get('transition_fade') or item.get('transition_fade_in')) and any(
+                c.get('repeated') for c in s.get('clips',[])):
+            raise ValueError('transition fades across source repetition not validated')
+        return item
+
+    windows = w.schedule(segments,rules,loop,loop_from,
+                         edge_resolver=resolve,instance_factory=instance)
+    if not found_fade:
+        raise ValueError('no authored fade on selected edges')
+    return windows

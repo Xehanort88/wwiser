@@ -261,7 +261,8 @@ def _prepare_simple(segment, media):
                 envelopes=envelopes, gain_db=c.get('gain_db', 0), **m)
 
 
-def schedule(segments, rules, loop=False, loop_from=0, allow_zero_bridge=False):
+def schedule(segments, rules, loop=False, loop_from=0, allow_zero_bridge=False,
+             *, edge_resolver=None, instance_factory=None):
     """Return windows of (segment, local begin, local end, output pad).
     Finite sequences use absolute positions. Loop mode supports a finite
     prefix followed by a repeating sequence, including multi-cycle tails.
@@ -291,24 +292,29 @@ def schedule(segments, rules, loop=False, loop_from=0, allow_zero_bridge=False):
     delay = segments[0].get('initial_delay', 0)
     if delay < 0 or any(s.get('initial_delay') for s in segments[1:]):
         raise ValueError("initial delay must occur only once before the arrangement")
+    # Custom edge/instance processing is used only by explicit candidates.
+    # Ordinary callers still use the conservative, zero-fade resolver.
+    resolve = edge_resolver or (lambda a,b: edge(rules,a,b))
     if loop:
-        windows = wmusic_timeline.repeating(segments, lambda a,b: edge(rules,a,b), loop_from)
+        windows = wmusic_timeline.repeating(segments, resolve, loop_from, instance_factory)
         if delay:
             windows[0] = [(s,b,e,p+delay) for s,b,e,p in windows[0]]
         return windows
     if loop_from:
         raise ValueError("loop_from requires loop mode")
     origins = [0]
-    begins = [0]
-    ends = []
-    for a, b in zip(segments, segments[1:]):
-        post, pre = edge(rules, a['id'], b['id'])
+    edges = [resolve(a['id'], b['id']) for a,b in zip(segments,segments[1:])]
+    for a,b in zip(segments,segments[1:]):
         origins.append(origins[-1] + a['x'] - b['e'])
-        begins.append(0 if pre else b['e'])
-        ends.append(a['t'] if post else a['x'])
-    ends.append(segments[-1]['t'])
-    spans = [(s, b, e, o+b) for s, b, e, o in
-             zip(segments, begins, ends, origins)]
+    spans = []
+    for i,(s,o) in enumerate(zip(segments,origins)):
+        incoming = edges[i-1] if i else None
+        outgoing = edges[i] if i < len(edges) else None
+        if instance_factory:
+            s = dict(instance_factory(s,incoming,outgoing), occurrence=(i,0), origin=o)
+        begin = 0 if incoming is None or incoming[1] else s['e']
+        end = s['t'] if outgoing is None or outgoing[0] else s['x']
+        spans.append((s,begin,end,o+begin))
     if any(b >= e or p < 0 for s,b,e,p in spans):
         raise ValueError("negative start or empty window")
     return [[(s,b,e,p+delay) for s,b,e,p in spans]] if delay else [spans]
@@ -369,25 +375,42 @@ def txtp(windows, output, loop=False):
             transition = s.get('transition_fade')
             fade_in = s.get('transition_fade_in')
             if transition or fade_in:
-                # Do not combine full-range fade commands at the same mixer
-                # level: vgmstream may cancel adjacent envelopes there.
-                if transition and fade_in:
-                    raise ValueError('two transition fades on one instance unsupported')
-                start, duration, shape = transition or fade_in
-                a,b = (1.0,0.0) if transition else (0.0,1.0)
-                fade_mod = ' #m0^%.1f~%.1f=%s@-1~%d+%d~-1' % (
-                    a,b,shape,s['begin']+start,duration)
-                if envelopes or gain:
-                    if envelopes and s['begin']:
-                        raise ValueError('automated source begin trim not validated')
-                    lines.append('%s #i #B %d%s%s' % (name,s['begin']+end,
-                                 envelope_commands(envelopes),gain_mod))
-                    lines.append('group = -S1' + fade_mod)
+                # Each transition envelope gets an independent mixer stage.
+                # The decoder otherwise coalesces full-range adjacent fades.
+                def fade_command(fade, incoming, clock):
+                    start, duration, shape = fade
+                    a,b = (0.0,1.0) if incoming else (1.0,0.0)
+                    return ' #m0^%.1f~%.1f=%s@-1~%d+%d~-1' % (
+                        a,b,shape,clock+start,duration)
+                if envelopes and s['begin']:
+                    raise ValueError('automated source begin trim not validated')
+                base = '%s #i #B %d' % (name,s['begin']+end)
+                if 'transition_clip_start' in s:
+                    # Reconstruct this clip on its segment clock before
+                    # applying fades, including when it starts inside a fade.
+                    clock = s['transition_clip_start']
+                    lines.append(base + envelope_commands(envelopes) + gain_mod)
+                    if s['begin']:
+                        lines.append('group = -S1 #r %d' % s['begin'])
+                    if clock:
+                        lines.append('group = -S1 #p %d' % clock)
+                    trim = clock+begin
+                    clock = 0
+                    mods = [fade_command(f,inc,clock) for f,inc in
+                            ((fade_in,True),(transition,False)) if f]
                 else:
-                    # Preserve the original single-fade command form.
-                    lines.append('%s #i #B %d%s' % (name,s['begin']+end,fade_mod))
-                if s['begin'] + begin:
-                    lines.append('group = -S1 #r %d' % (s['begin'] + begin))
+                    trim = s['begin']+begin
+                    mods = [fade_command(f,inc,s['begin']) for f,inc in
+                            ((fade_in,True),(transition,False)) if f]
+                    if envelopes or gain:
+                        lines.append(base + envelope_commands(envelopes) + gain_mod)
+                    else:
+                        # Preserve the exact old single-fade recipe form.
+                        lines.append(base + mods.pop(0))
+                for mod in mods:
+                    lines.append('group = -S1' + mod)
+                if trim:
+                    lines.append('group = -S1 #r %d' % trim)
                 if pad:
                     lines.append('group = -S1 #p %d' % pad)
             elif envelopes:
@@ -458,9 +481,10 @@ def main():
         prepared = [prepare(s, media) for s in segments]
         if args.fade_offset_model:
             from . import wmusic_fades
-            if args.loop_from != 1 or not args.output.name.endswith('-fade-candidate.txtp'):
-                raise ValueError('fade candidate requires --loop-from 1 and output ending -fade-candidate.txtp')
-            windows = wmusic_fades.schedule(prepared, rules, args.loop, args.fade_offset_model)
+            if not args.output.name.endswith('-fade-candidate.txtp'):
+                raise ValueError('fade candidate requires output ending -fade-candidate.txtp')
+            windows = wmusic_fades.schedule(prepared, rules, args.loop, args.fade_offset_model,
+                                            args.loop_from-1)
         else:
             windows = schedule(prepared, rules, args.loop, args.loop_from-1)
         recipe = txtp(windows, args.output, args.loop)

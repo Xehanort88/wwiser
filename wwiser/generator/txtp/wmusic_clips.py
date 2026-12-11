@@ -53,7 +53,12 @@ def expand(spans, allow_silent=False):
         if 'clips' not in s:
             out.append((s, begin, end, pad))
             continue
+        fades = {k:s[k] for k in ('transition_fade','transition_fade_in') if k in s}
         for c in s['clips']:
+            if fades:
+                if c.get('repeated'):
+                    raise ValueError('transition fades across source repetition not validated')
+                c = dict(c, transition_clip_start=c['start'], **fades)
             lo, hi = max(begin, c['start']), min(end, c['stop'])
             if lo < hi:
                 if not c.get('repeated'):
