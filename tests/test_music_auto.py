@@ -73,4 +73,4 @@ class AutoTests(unittest.TestCase):
             mapping=root/'map.json'; mapping.write_text('{"1":"named.wem"}')
             with patch.object(a.overlap,'probe',return_value={'samples':120}) as mock:
                 auto=a.AutoOverlap(root,root/'decoder',media_map=mapping); auto.media(clip)
-                self.assertEqual(mock.call_args.args[1],root/'named.wem')
+                self.assertEqual(mock.call_args.args[1].resolve(),(root/'named.wem').resolve())

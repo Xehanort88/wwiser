@@ -97,6 +97,7 @@ class RN_CAkActionPlay(RN_CAkAction):
 
     def _render_txtp(self, bnode, txtp):
         config = self._calculate_config(bnode, txtp)
+        config.overlap_role = 'play_action'
 
         txtp.group_single(config)
         self._render_next(bnode.ntid, txtp, nbankid=bnode.nbankid)
@@ -384,6 +385,7 @@ class RN_CAkMusicTrack(RN_CAkHircNode):
 
         # musictrack can play in various ways
         if   bnode.type == 0: #normal (plays one subtrack, N aren't allowed)
+            config.overlap_role = 'normal_music_track'
             if len(bnode.subtracks) > 1:
                 raise ValueError("more than 1 track")
             txtp.group_single(config)

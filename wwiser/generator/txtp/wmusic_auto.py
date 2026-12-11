@@ -18,7 +18,7 @@ def discover(manifest, ordered_random=False):
     p = manifest['tree']
     while p['playlist'] is None:
         if (p['segment'] is not None or 'clip' in p or p['switch']
-                or p['gain'] or p['delay'] or p['dynamic'] or p['event']
+                or p['gain'] or (p['delay'] and not overlap.valid_action_delay(p)) or p['dynamic'] or p['event']
                 or p['loop'] not in (None, 1) or len(p['children']) != 1
                 or p['type'] not in ('.', 'N', 'L', 'SC')):
             raise ValueError('not an isolated deterministic playlist path')
@@ -142,6 +142,12 @@ class AutoOverlap:
                 candidate = True
             if any(c.get('envelopes') for s in prepared for c in s.get('clips', [s])):
                 suffix += '-automation-candidate'
+                candidate = True
+            if any(c.get('gain_db') for s in prepared for c in s.get('clips', [s])):
+                suffix += '-gain-candidate'
+                candidate = True
+            if prepared[0].get('initial_delay'):
+                suffix += '-delay-candidate'
                 candidate = True
             chunks, _ = overlap.compile_windows(windows)
             if len(chunks) != len(windows) or any(not spans for spans,_ in chunks):

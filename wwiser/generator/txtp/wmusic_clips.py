@@ -36,7 +36,7 @@ def prepare(segment, media, frames, media_key=lambda c: c['media']):
             raise ValueError('automated source begin trim not validated')
         stop = start + source_end - source_start
         prepared.append(dict(start=start, stop=stop, begin=source_start,
-                             repeated=repeated, envelopes=env, **m))
+                             repeated=repeated, envelopes=env, gain_db=c.get('gain_db', 0), **m))
     return dict(id=segment['id'], t=t, e=e, x=x, rate=rate,
                 channels=channels, clips=prepared)
 

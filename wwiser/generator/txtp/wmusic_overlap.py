@@ -50,7 +50,7 @@ def capture(root, issues=()):
         d = dict(type=n.type, bank=c.bank_id, segment=c.segment_id,
                  playlist=c.playlist_id, duration=c.duration, entry=c.entry,
                  exit=c.exit, loop=c.loop, loop_range=c.loop_range,
-                 gain=c.gain, delay=c.delay,
+                 gain=c.gain, delay=c.delay, role=getattr(c, "overlap_role", None),
                  dynamic=bool(c.crossfaded or c.silenced or c.silenced_default),
                  event=bool(c.playevent), switch=c.switch_rules is not None)
         if c.rules is not None:
@@ -96,6 +96,20 @@ def check_manifest(manifest):
         raise ValueError("incomplete render context: " + '; '.join(manifest['issues']))
 
 
+def valid_action_delay(n):
+    return (n.get('role') == 'play_action' and not n['gain']
+            and not n['dynamic'] and not n['event'] and not n['switch']
+            and n['playlist'] is None and n['segment'] is None
+            and n['loop'] in (None, 1) and len(n['children']) == 1
+            and math.isfinite(n['delay']) and 0 <= n['delay'] <= 3200000)
+
+
+def valid_track_attenuation(n):
+    return (n.get('role') == 'normal_music_track' and not n['delay']
+            and not n['dynamic'] and not n['event'] and not n['switch']
+            and math.isfinite(n['gain']) and -96 < n['gain'] <= 0)
+
+
 def select(manifest, playlist, ids):
     """Explicit audition in a single playlist; do not simulate random paths."""
     check_manifest(manifest)
@@ -105,17 +119,25 @@ def select(manifest, playlist, ids):
             yield from walk(ch)
     def unsafe(n):
         return n['gain'] or n['delay'] or n['dynamic'] or n['event']
-    def locate(n, inherited=False):
-        bad = inherited or unsafe(n) or n['switch']
+    def locate(n, inherited=False, delay=0, isolated=True):
+        bad = inherited or n['gain'] or n['dynamic'] or n['event'] or n['switch']
+        if n['delay']:
+            if valid_action_delay(n) and isolated:
+                delay += n['delay']
+            else:
+                bad = True
         if n['playlist'] == playlist:
-            yield n, bad
+            yield n, bad, delay
         bad = bad or n['playlist'] is not None or n['segment'] is not None
+        # Delay is only well-defined along an isolated one-shot path.
+        if delay and (len(n['children']) != 1 or n['loop'] not in (None, 1)):
+            bad = True
         for ch in n['children']:
-            yield from locate(ch, bad)
+            yield from locate(ch, bad, delay, isolated and len(n['children']) == 1 and n['loop'] in (None, 1) and n['type'] in ('.', 'N', 'L', 'SC'))
     matches = list(locate(manifest['tree']))
     if len(matches) != 1 or matches[0][1]:
         raise ValueError("playlist absent, ambiguous, or has gain/delay/state")
-    p = matches[0][0]
+    p, _, initial_delay = matches[0]
     def descendants(n, inherited=False):
         bad = inherited or unsafe(n) or n['switch']
         if n is not p and n['playlist'] is not None:
@@ -138,14 +160,26 @@ def select(manifest, playlist, ids):
             raise ValueError("segment absent, ambiguous, or unsafe path")
         s = candidates[0][0]
         nodes = list(walk(s))
-        if any(unsafe(n) or n['switch'] or n['playlist'] is not None
+        if any((unsafe(n) and not valid_track_attenuation(n)) or n['switch'] or n['playlist'] is not None
                or (n is not s and n['segment'] is not None)
                or (not n['children'] and 'clip' not in n)
                or n['type'] in ('RC', 'RS', 'SS') or n['loop'] not in (None, 1)
                or (len(n['children']) > 1 and n['type'] != 'L')
                for n in nodes):
             raise ValueError("unsupported segment path")
-        clips = [n['clip'] for n in nodes if 'clip' in n]
+        def collect(n, gain=0):
+            if n['gain']:
+                if not valid_track_attenuation(n) or gain:
+                    raise ValueError("ambiguous or unsupported track gain")
+                gain = n['gain']
+            if 'clip' in n:
+                c = dict(n['clip'])
+                if gain:
+                    c['gain_db'] = gain
+                yield c
+            for ch in n['children']:
+                yield from collect(ch, gain)
+        clips = list(collect(s))
         if not clips or any(c['unsupported'] for c in clips):
             raise ValueError("unsupported or missing clip")
         if any(c['automation'] and 'envelopes' not in c for c in clips):
@@ -155,6 +189,8 @@ def select(manifest, playlist, ids):
         if len(clips) == 1:
             item['clip'] = clips[0]
         segments.append(item)
+    if initial_delay:
+        segments[0]['initial_delay_ms'] = initial_delay
     return p['rules'], segments
 
 
@@ -175,13 +211,19 @@ def segment_clips(segment):
 def prepare(segment, media):
     """Retain exact simple-source output, otherwise prepare clip windows."""
     if 'clips' not in segment:
-        return _prepare_simple(segment, media)
-    if len(segment['clips']) == 1:
-        try:
-            return _prepare_simple(segment, media)
-        except ValueError:
-            pass
-    return wmusic_clips.prepare(segment, media, frames, media_key)
+        result = _prepare_simple(segment, media)
+    else:
+        result = None
+        if len(segment['clips']) == 1:
+            try:
+                result = _prepare_simple(segment, media)
+            except ValueError:
+                pass
+        if result is None:
+            result = wmusic_clips.prepare(segment, media, frames, media_key)
+    if segment.get('initial_delay_ms'):
+        result['initial_delay'] = frames(segment['initial_delay_ms'], result['rate'])
+    return result
 
 
 def _prepare_simple(segment, media):
@@ -205,7 +247,7 @@ def _prepare_simple(segment, media):
     if envelopes and begin != 0:
         raise ValueError("automated source begin trim not validated")
     return dict(id=segment['id'], t=t, e=e, x=x, begin=begin,
-                envelopes=envelopes, **m)
+                envelopes=envelopes, gain_db=c.get('gain_db', 0), **m)
 
 
 def schedule(segments, rules, loop=False, loop_from=0):
@@ -232,8 +274,14 @@ def schedule(segments, rules, loop=False, loop_from=0):
         raise ValueError("explicit start transition unsupported")
     if not loop and any(0 in r['dst'] and matches(r['src'], segments[-1]['id']) for r in rules):
         raise ValueError("explicit stop transition unsupported")
+    delay = segments[0].get('initial_delay', 0)
+    if delay < 0 or any(s.get('initial_delay') for s in segments[1:]):
+        raise ValueError("initial delay must occur only once before the arrangement")
     if loop:
-        return wmusic_timeline.repeating(segments, lambda a,b: edge(rules,a,b), loop_from)
+        windows = wmusic_timeline.repeating(segments, lambda a,b: edge(rules,a,b), loop_from)
+        if delay:
+            windows[0] = [(s,b,e,p+delay) for s,b,e,p in windows[0]]
+        return windows
     if loop_from:
         raise ValueError("loop_from requires loop mode")
     origins = [0]
@@ -249,7 +297,7 @@ def schedule(segments, rules, loop=False, loop_from=0):
              zip(segments, begins, ends, origins)]
     if any(b >= e or p < 0 for s,b,e,p in spans):
         raise ValueError("negative start or empty window")
-    return [spans]
+    return [[(s,b,e,p+delay) for s,b,e,p in spans]] if delay else [spans]
 
 
 def envelope_commands(envelopes):
@@ -300,10 +348,14 @@ def txtp(windows, output, loop=False):
             if any(ch in name for ch in ('#', '\n', '\r')) or name.startswith(('?', 'group =', 'mode =')):
                 raise ValueError("unsafe TXTP media name")
             envelopes = s.get('envelopes', [])
+            gain = s.get('gain_db', 0)
+            if not math.isfinite(gain) or not -96 < gain <= 0:
+                raise ValueError("unsupported track gain")
+            gain_mod = ' #v %sdB' % format(gain, '.12f').rstrip('0').rstrip('.') if gain else ''
             if envelopes:
                 if s['begin']:
                     raise ValueError("automated source begin trim not validated")
-                mods = envelope_commands(envelopes)
+                mods = envelope_commands(envelopes) + gain_mod
                 lines.append("%s #i #B %d%s" % (name, end, mods))
                 # Trim at group level so the fade clock remains at clip origin.
                 if begin:
@@ -311,8 +363,8 @@ def txtp(windows, output, loop=False):
                 if pad:
                     lines.append("group = -S1 #p %d" % pad)
             else:
-                lines.append("%s #i #B %d #r %d" %
-                             (name, s['begin'] + end, s['begin'] + begin))
+                lines.append("%s #i #B %d #r %d%s" %
+                             (name, s['begin'] + end, s['begin'] + begin, gain_mod))
                 if pad:
                     lines.append("group = -S1 #p %d" % pad)
         if len(spans) > 1:

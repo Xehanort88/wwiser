@@ -177,3 +177,21 @@ Windows and Linux. It does not publish releases or access original game
 assets. The synthetic fixture is not a full original music bank and does
 not establish Wwise runtime or actual PCM equivalence. Local decoder tests
 remain optional.
+
+
+## Static track gain and initial Play-action delay candidates
+
+Regenerate metadata to capture the authored node roles. A normal music track's
+already inherited static attenuation (strictly above -96 dB and at most 0 dB)
+is applied once to each of its clips using existing TXTP volume commands.
+Other gain scopes, boosts, silence/state changes and ambiguous stacked track
+gains are rejected. This is a candidate: applying gain before clip mixing can
+differ in rounding from applying it after mixing.
+
+A nonnegative delay on an isolated, non-repeating Play action before a playlist
+is added only to the startup window; repeating music does not repeat the delay.
+Other delay scopes are rejected. Automatic output is labelled gain/delay
+candidate as applicable. No new PCM validation is implied.
+
+The Windows media-path test compares resolved paths so short DOS-style and
+long directory names referring to the same file do not cause a false failure.
