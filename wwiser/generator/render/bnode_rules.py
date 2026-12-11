@@ -109,6 +109,7 @@ class AkTransitionRule(object):
         self.rsrc = None
         self.rdst = None
         self.rtrn = None
+        self.selectors = {}
 
         self._build(node)
 
@@ -129,6 +130,19 @@ class AkTransitionRule(object):
 
         nrdst = node.find(name='AkMusicTransDstRule')
         self.rdst = AkMusicTransDstRule(nrdst)
+
+        # Preserve selector data for the experimental resolver; never infer
+        # marker/jump/custom-state semantics from the IDs alone.
+        for prefix, scope, names in (
+            ('src', nrsrc, ('uMarkerID', 'uCueFilterHash')),
+            ('dst', nrdst, ('uMarkerID', 'uCueFilterHash', 'uJumpToID',
+                            'eJumpToType', 'bDestMatchSourceCueName')),
+            ('custom', node, ('ulStateGroupID?_custom', 'ulStateID?_custom')),
+        ):
+            for name in names:
+                field = scope.find1(name=name)
+                if field is not None:
+                    self.selectors[prefix + '.' + name] = field.value()
 
         # older versions use bIsTransObjectEnabled to signal use, but segmentID is 0 if false anyway
         nrtrn = node.find(name='AkMusicTransitionObject')
@@ -151,10 +165,18 @@ class AkTransitionRules(object):
             if rule.rtrn and rule.rtrn.tid: #segment 0 = useless
                 self._ntrns.append(rule.rtrn)
 
-    def get_rule(self, src_id, dst_id):
-        #TODO implement (detect -1/0 too)
-        #for ...
-        return None
+    def get_rule(self, src_id, dst_id, experimental=False, scope_complete=False):
+        # Legacy callers retain the previous behavior. No precedence is
+        # assumed for ambiguous rule tables or unresolved ancestor scope.
+        if not experimental or not scope_complete:
+            return None
+        from ..txtp.wmusic_overlap import resolve_rule
+        try:
+            index = resolve_rule([rule_data(r) for r in self._rules],
+                                 src_id, dst_id)
+        except ValueError:
+            return None
+        return self._rules[index]
 
     def get_rules(self):
         return self._rules
@@ -164,3 +186,16 @@ class AkTransitionRules(object):
 
     def has_transitions(self):
         return self._ntrns
+
+
+def rule_data(rule):
+    """Lossless fields needed by the restricted overlap scheduler."""
+    def fade(obj):
+        return [obj.time, obj.offset, obj.curve]
+    return dict(src=rule.src_ids, dst=rule.dst_ids,
+                sync=rule.rsrc.type, entry=rule.rdst.type,
+                post=rule.rsrc.play, pre=rule.rdst.play,
+                source_fade=fade(rule.rsrc.fade),
+                dest_fade=fade(rule.rdst.fade),
+                bridge=rule.rtrn.tid if rule.rtrn else None,
+                selectors=rule.selectors)

@@ -18,6 +18,11 @@ class NodeConfig(object):
 
         self.playevent = False
         self.rules = None
+        # Authored identities (not media IDs); no legacy timing changes.
+        self.segment_id = None
+        self.playlist_id = None
+        self.bank_id = None
+        self.switch_rules = None
         self.duration = None
         self.entry = None
         self.exit = None

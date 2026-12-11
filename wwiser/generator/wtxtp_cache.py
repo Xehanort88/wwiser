@@ -24,6 +24,7 @@ class TxtpCache(object):
         self.random_multi = False
         self.random_force = False
         self.write_delays = False
+        self.music_overlap = False
         self.wwnames = None
         self.statechunks_skip_default = False
         self.statechunks_skip_unreachables = False

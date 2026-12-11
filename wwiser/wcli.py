@@ -54,6 +54,7 @@ class Cli(object):
         p.add_argument('-br', '--bank-repeat',          help="Override repeated banks handling:\n  manual / first / last / smallest / biggest / biggest+last")
 
         p = parser.add_argument_group('txtp options')
+        p.add_argument('--music-overlap', help="Export experimental music overlap metadata beside legacy TXTPs", action='store_true')
         p.add_argument('-g',  '--txtp',                 help="Generate TXTP", action='store_true')
         p.add_argument('-gu', '--txtp-unused',          help="Generate TXTP for unused nodes too\n(try loading other banks first)", action='store_true')
         p.add_argument('-go', '--txtp-outdir',          help="Set TXTP output dir (default: auto)\nadd '/*' at the end to put txtp in subfolders per bank")
@@ -395,6 +396,7 @@ class Cli(object):
             generator.set_random_multi(args.txtp_random_multi)
             generator.set_random_force(args.txtp_random_force)
             generator.set_write_delays(args.txtp_write_delays)
+            generator.set_music_overlap(args.music_overlap)
             generator.set_skip_localized(args.txtp_skip_localized)
 
             generator.set_tags(tags)

@@ -1,0 +1,250 @@
+"""Opt-in, restricted Wwise overlap audition scheduler.
+
+Never replaces the legacy TXTP. All cue/clip values are bank milliseconds;
+the scheduler operates in integer samples at a verified common media rate.
+"""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+
+ANY = 0xffffffff
+
+
+def resolve_rule(rules, src, dst):
+    """Unique direct segment match only; no unverified precedence."""
+    def matches(ids, value):
+        return value in ids or (value != 0 and any(i in (-1, ANY) for i in ids))
+    if not (0 <= src < ANY and 0 <= dst < ANY):
+        raise ValueError("invalid concrete selector")
+    found = [i for i, r in enumerate(rules)
+             if matches(r['src'], src) and matches(r['dst'], dst)]
+    if len(found) != 1:
+        raise ValueError("no unique direct transition rule")
+    r = rules[found[0]]
+    if any(r['selectors'].values()):
+        raise ValueError("unsupported cue, jump or custom selector")
+    return found[0]
+
+
+def edge(rules, src, dst):
+    if not src or not dst:
+        raise ValueError("start/stop scheduling is unsupported")
+    r = rules[resolve_rule(rules, src, dst)]
+    if (r['sync'] != 7 or r['entry'] != 0 or r['bridge']
+            or any(r['source_fade'][:2]) or any(r['dest_fade'][:2])):
+        raise ValueError("unsupported sync, fade or bridge")
+    return bool(r['post']), bool(r['pre'])
+
+
+def capture(root):
+    """Snapshot authored tree before simplification. Never mutate it."""
+    from ..render.bnode_rules import rule_data
+    def node(n):
+        c = n.config
+        d = dict(type=n.type, bank=c.bank_id, segment=c.segment_id,
+                 playlist=c.playlist_id, duration=c.duration, entry=c.entry,
+                 exit=c.exit, loop=c.loop, gain=c.gain, delay=c.delay,
+                 dynamic=bool(c.crossfaded or c.silenced or c.silenced_default),
+                 event=bool(c.playevent), switch=c.switch_rules is not None)
+        if c.rules is not None:
+            d['rules'] = [rule_data(r) for r in c.rules.get_rules()]
+        if n.sound:
+            s = n.sound
+            src = s.source
+            d['clip'] = dict(media=src.tid if src else None,
+                             extension=src.extension if src else None,
+                             play=s.fpa, begin=s.fbt, end=s.fet,
+                             duration=s.fsd, automation=bool(s.automations),
+                             unsupported=bool(not s.clip or s.silent or
+                                              s.unreachable or not src or
+                                              src.plugin_id is not None or
+                                              src.plugin_external or src.plugin_wmid))
+        d['children'] = [node(ch) for ch in n.children]
+        return d
+    def contains(n):
+        return n.config.playlist_id is not None or any(contains(ch) for ch in n.children)
+    return dict(schema=1, tree=node(root)) if contains(root) else None
+
+
+def write_manifest(outname, data):
+    with open(str(outname) + '.overlap.json', 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2, allow_nan=False)
+
+
+def select(manifest, playlist, ids):
+    """Explicit audition in a single playlist; do not simulate random paths."""
+    if manifest['schema'] != 1:
+        raise ValueError("unknown manifest schema")
+    def walk(n):
+        yield n
+        for ch in n['children']:
+            yield from walk(ch)
+    def unsafe(n):
+        return n['gain'] or n['delay'] or n['dynamic'] or n['event']
+    def locate(n, inherited=False):
+        bad = inherited or unsafe(n)
+        if n['playlist'] == playlist:
+            yield n, bad
+        for ch in n['children']:
+            yield from locate(ch, bad)
+    matches = list(locate(manifest['tree']))
+    if len(matches) != 1 or matches[0][1]:
+        raise ValueError("playlist absent, ambiguous, or has gain/delay/state")
+    p = matches[0][0]
+    segments = []
+    for sid in ids:
+        candidates = [n for n in walk(p) if n['segment'] == sid]
+        if not candidates or any(n != candidates[0] for n in candidates):
+            raise ValueError("segment absent or ambiguous")
+        s = candidates[0]
+        nodes = list(walk(s))
+        if any(unsafe(n) or n['switch'] or n['playlist'] is not None
+               or n['type'] in ('RC', 'RS', 'SS') or n['loop'] not in (None, 1)
+               for n in nodes):
+            raise ValueError("unsupported segment path")
+        clips = [n['clip'] for n in nodes if 'clip' in n]
+        if len(clips) != 1 or clips[0]['unsupported'] or clips[0]['automation']:
+            raise ValueError("only one plain, non-automated clip per segment")
+        segments.append(dict(id=sid, duration=s['duration'], entry=s['entry'],
+                             exit=s['exit'], clip=clips[0]))
+    return p['rules'], segments
+
+
+def frames(ms, rate):
+    if not math.isfinite(ms):
+        raise ValueError("nonfinite timing")
+    return round(ms * rate / 1000)
+
+
+def prepare(segment, media):
+    """Media info: path, sample rate, channels, decoded sample count."""
+    c = segment['clip']
+    m = media[c['media']]
+    rate = m['rate']
+    t, e, x = [frames(segment[k], rate) for k in ('duration', 'entry', 'exit')]
+    begin = frames(c['begin'], rate)
+    if not 0 <= e < x <= t:
+        raise ValueError("invalid segment cues")
+    if (begin < 0 or frames(c['play'] + c['begin'], rate) != 0
+            or c['end'] > 0 or abs(frames(c['duration'], rate) - m['samples']) > 1
+            or begin + t > min(m['samples'], frames(c['duration'] + c['end'], rate))):
+        raise ValueError("unsupported clip trim, duration or repetition")
+    return dict(id=segment['id'], t=t, e=e, x=x, begin=begin, **m)
+
+
+def schedule(segments, rules, loop=False):
+    """Return windows of (segment, local begin, local end, output pad).
+    Finite sequences are layered at absolute positions. Loop mode supports
+    a single repeated segment and refuses tails longer than one period.
+    """
+    if not segments:
+        raise ValueError("empty sequence")
+    if len({(s['rate'], s['channels']) for s in segments}) != 1:
+        raise ValueError("mixed sample rates or channel counts")
+    if segments[0]['channels'] != 2:
+        raise ValueError("initial implementation supports stereo only")
+    if loop:
+        if len(segments) != 1:
+            raise ValueError("only self loops supported")
+        s = segments[0]
+        post, pre = edge(rules, s['id'], s['id'])
+        d = s['x'] - s['e']
+        start = 0 if pre else s['e']
+        intro = d + start
+        end = s['t'] if post else s['x']
+        tail = end - intro
+        if tail > d:
+            raise ValueError("overlap spans more than one loop period")
+        steady = [(s, start, start + d, 0)]
+        if tail > 0:
+            steady.insert(0, (s, intro, end, 0))
+        return [[(s, 0, intro, 0)], steady]
+    origins = [0]
+    begins = [0]
+    ends = []
+    for a, b in zip(segments, segments[1:]):
+        post, pre = edge(rules, a['id'], b['id'])
+        origins.append(origins[-1] + a['x'] - b['e'])
+        begins.append(0 if pre else b['e'])
+        ends.append(a['t'] if post else a['x'])
+    ends.append(segments[-1]['t'])
+    spans = [(s, b, e, o+b) for s, b, e, o in
+             zip(segments, begins, ends, origins)]
+    if any(b >= e or p < 0 for s,b,e,p in spans):
+        raise ValueError("negative start or empty window")
+    return [spans]
+
+
+def txtp(windows, output, loop=False):
+    lines = []
+    for spans in windows:
+        for s, begin, end, pad in spans:
+            name = os.path.relpath(s['path'], Path(output).resolve().parent)
+            if any(ch in name for ch in ('#', '\n', '\r')) or name.startswith(('?', 'group =', 'mode =')):
+                raise ValueError("unsafe TXTP media name")
+            lines.append("%s #i #B %d #r %d" %
+                         (name, s['begin'] + end, s['begin'] + begin))
+            if pad:
+                lines.append("group = -S1 #p %d" % pad)
+        if len(spans) > 1:
+            lines.append("group = -L%d #@layer-v" % len(spans))
+    lines.append("mode = segments")
+    if loop:
+        lines.extend(["loop_start_segment = 2", "loop_end_segment = 2"])
+    return '\n'.join(lines) + '\n'
+
+
+def probe(cli, path):
+    out = subprocess.run([str(cli), '-m', str(path)], check=True,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True).stdout
+    def number(pattern):
+        m = re.search(pattern, out, re.MULTILINE)
+        if not m:
+            raise ValueError("decoder metadata missing: " + pattern)
+        return int(m.group(1))
+    return dict(path=str(path), rate=number(r'^sample rate:\s*(\d+)'),
+                channels=number(r'^channels:\s*(\d+)'),
+                samples=number(r'^stream total samples:\s*(\d+)'))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('manifest', type=Path)
+    p.add_argument('--playlist', type=int, required=True)
+    p.add_argument('--segments', type=int, nargs='+', required=True)
+    p.add_argument('--media-dir', type=Path, required=True)
+    p.add_argument('--media-map', type=Path,
+                   help='JSON object: numerical media ID -> filename relative to media-dir')
+    p.add_argument('--cli', type=Path, required=True)
+    p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--loop', action='store_true')
+    args = p.parse_args()
+    try:
+        manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
+        mapping = json.loads(args.media_map.read_text(encoding='utf-8')) if args.media_map else {}
+        rules, segments = select(manifest, args.playlist, args.segments)
+        media = {}
+        for s in segments:
+            c = s['clip']
+            mid = c['media']
+            if mid not in media:
+                path = args.media_dir / mapping.get(str(mid), '%d.%s' % (mid, c['extension']))
+                if not path.is_file():
+                    raise ValueError("missing media: " + str(path))
+                media[mid] = probe(args.cli, path.resolve())
+        windows = schedule([prepare(s, media) for s in segments], rules, args.loop)
+        recipe = txtp(windows, args.output, args.loop)
+        with args.output.open('x', encoding='utf-8') as f:
+            f.write(recipe)
+        print("Experimental deterministic audition:", args.output)
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
+        p.exit(2, "Unsupported or failed: %s. Legacy TXTP unchanged.\n" % exc)
+
+
+if __name__ == '__main__':
+    main()

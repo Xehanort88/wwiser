@@ -211,6 +211,7 @@ class RN_CAkMusicSwitchCntr(RN_CAkHircNode):
 
     def _render_txtp(self, bnode, txtp):
         config = self._calculate_config(bnode, txtp)
+        config.switch_rules = bnode.rules
 
         self._register_transitions(bnode.rules)
         self._register_stingers(bnode.stingerlist)
@@ -284,6 +285,8 @@ class RN_CAkMusicRanSeqCntr(RN_CAkHircNode):
     def _render_txtp(self, bnode, txtp):
         config = self._calculate_config(bnode, txtp)
         config.rules = bnode.rules
+        config.playlist_id = bnode.sid
+        config.bank_id = bnode.node.get_root().get_id()
 
         self._register_transitions(bnode.rules)
         self._register_stingers(bnode.stingerlist)
@@ -339,6 +342,8 @@ class RN_CAkMusicSegment(RN_CAkHircNode):
     def _render_txtp(self, bnode, txtp):
         config = self._calculate_config(bnode, txtp)
 
+        config.segment_id = bnode.sid
+        config.bank_id = bnode.node.get_root().get_id()
         config.duration = bnode.duration
         config.entry = bnode.entry
         config.exit = bnode.exit

@@ -56,6 +56,7 @@ class Txtp(object):
         # tree
         self._troot = None
         self._current = None
+        self._overlap_manifest = None
 
         # for info
         self._node = None
@@ -94,6 +95,13 @@ class Txtp(object):
     def write(self):
         if not self._troot: #empty txtp (in rare cases)
             return
+        if self.txtpcache.music_overlap:
+            from . import wmusic_overlap
+            try:
+                self._overlap_manifest = wmusic_overlap.capture(self._troot)
+            except Exception as exc:
+                logging.warning("music overlap metadata unavailable: %s", exc)
+                self._overlap_manifest = None
         printer = wtxtp_printer.TxtpPrinter(self, self._troot)
         printer.prepare() #simplify tree
 
@@ -200,6 +208,12 @@ class Txtp(object):
         with open(outname, 'w', encoding='utf-8') as outfile:
             outfile.write(text)
             outfile.write(info)
+        if self._overlap_manifest:
+            from . import wmusic_overlap
+            try:
+                wmusic_overlap.write_manifest(outname, self._overlap_manifest)
+            except Exception as exc:
+                logging.warning("music overlap metadata not written: %s", exc)
         return
 
     #--------------------------------------------------------------------------

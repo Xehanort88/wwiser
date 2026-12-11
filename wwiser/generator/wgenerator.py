@@ -127,6 +127,9 @@ class Generator(object):
     def set_random_force(self, flag):
         self._txtpcache.random_force = flag
 
+    def set_music_overlap(self, flag):
+        self._txtpcache.music_overlap = flag
+
     def set_write_delays(self, flag):
         self._txtpcache.write_delays = flag
 
