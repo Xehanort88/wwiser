@@ -25,8 +25,7 @@ to the media directory. Put output and media on the same drive.
 The scheduler supports explicitly chosen finite sequences and single-segment
 loops and repeating multi-segment sequences with optional one-shot prefix,
 a unique direct playlist rule, exit-to-entry sync, zero transition fades,
-stereo sources of equal decoded sample rate, and one supported clip spanning
-each segment with no source repetition. Supported volume/fade automation uses
+stereo sources of equal decoded sample rate, and one or more supported parallel clips per segment with no source repetition. Supported volume/fade automation uses
 existing wwiser envelope conversion, with window trims at group level. It
 requires a zero source begin trim and newly exported manifests containing the
 envelopes. Non-volume automation remains unsupported. Timeline budgets are
@@ -68,3 +67,21 @@ parallel playlists, switch ancestry, step selection, variable loop counts,
 entries after an infinite loop, and unsupported rule/media types are skipped.
 Select a playlist directly when the event tree contains multiple branches.
 The GUI and bank-to-audio integration still require local validation.
+
+
+## Multi-clip candidates
+
+The same automatic GUI option can now schedule parallel clips with independent
+source trims and staggered positions, including multiple active clips across
+loop seams. Segment-local coordinates are converted to media-local coordinates
+before padding/mixing. Trailing silence is preserved; entirely silent windows
+are rejected. Sequential/step/random track selection, positive end repetition,
+negative begin repetition, unsupported automation, incompatible rates/channels
+and nonzero begin trim with automation remain unsupported. The expanded layer
+budget is 32 per output window.
+
+Automatic multi-clip recipes are explicitly named
+`.overlap-multiclip-candidate.txtp` (or
+`.overlap-ordered-audition-multiclip-candidate.txtp`). New TXTP groupings need
+actual decoder PCM comparison; use the legacy TXTP when unsupported.
+Normal single-source regression commands remain unchanged.

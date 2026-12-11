@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import wmusic_timeline
+from . import wmusic_timeline, wmusic_clips
 
 ANY = 0xffffffff
 
@@ -133,15 +133,19 @@ def select(manifest, playlist, ids):
         nodes = list(walk(s))
         if any(unsafe(n) or n['switch'] or n['playlist'] is not None
                or n['type'] in ('RC', 'RS', 'SS') or n['loop'] not in (None, 1)
+               or (len(n['children']) > 1 and n['type'] != 'L')
                for n in nodes):
             raise ValueError("unsupported segment path")
         clips = [n['clip'] for n in nodes if 'clip' in n]
-        if len(clips) != 1 or clips[0]['unsupported']:
-            raise ValueError("only one supported clip per segment")
-        if clips[0]['automation'] and 'envelopes' not in clips[0]:
+        if not clips or any(c['unsupported'] for c in clips):
+            raise ValueError("unsupported or missing clip")
+        if any(c['automation'] and 'envelopes' not in c for c in clips):
             raise ValueError("unsupported or old-schema clip automation")
-        segments.append(dict(id=sid, duration=s['duration'], entry=s['entry'],
-                             exit=s['exit'], clip=clips[0]))
+        item = dict(id=sid, duration=s['duration'], entry=s['entry'],
+                    exit=s['exit'], clips=clips)
+        if len(clips) == 1:
+            item['clip'] = clips[0]
+        segments.append(item)
     return p['rules'], segments
 
 
@@ -151,9 +155,25 @@ def frames(ms, rate):
     return round(ms * rate / 1000)
 
 
+def segment_clips(segment):
+    return segment['clips'] if 'clips' in segment else [segment['clip']]
+
+
 def prepare(segment, media):
+    """Retain exact simple-source output, otherwise prepare clip windows."""
+    if 'clips' not in segment:
+        return _prepare_simple(segment, media)
+    if len(segment['clips']) == 1:
+        try:
+            return _prepare_simple(segment, media)
+        except ValueError:
+            pass
+    return wmusic_clips.prepare(segment, media, frames)
+
+
+def _prepare_simple(segment, media):
     """Media info: path, sample rate, channels, decoded sample count."""
-    c = segment['clip']
+    c = segment_clips(segment)[0]
     m = media[c['media']]
     rate = m['rate']
     if rate <= 0 or m['samples'] <= 0:
@@ -232,6 +252,9 @@ def envelope_commands(envelopes):
 def txtp(windows, output, loop=False):
     lines = []
     for spans in windows:
+        spans, trailing = wmusic_clips.expand(spans)
+        if len(spans) > wmusic_timeline.MAX_LAYERS:
+            raise ValueError("expanded clip layer budget exceeded")
         for s, begin, end, pad in spans:
             name = os.path.relpath(s['path'], Path(output).resolve().parent)
             if any(ch in name for ch in ('#', '\n', '\r')) or name.startswith(('?', 'group =', 'mode =')):
@@ -243,9 +266,10 @@ def txtp(windows, output, loop=False):
                 mods = envelope_commands(envelopes)
                 lines.append("%s #i #B %d%s" % (name, end, mods))
                 # Trim at group level so the fade clock remains at clip origin.
-                if begin or pad:
-                    lines.append("group = -S1" + (" #r %d" % begin if begin else "")
-                                 + (" #p %d" % pad if pad else ""))
+                if begin:
+                    lines.append("group = -S1 #r %d" % begin)
+                if pad:
+                    lines.append("group = -S1 #p %d" % pad)
             else:
                 lines.append("%s #i #B %d #r %d" %
                              (name, s['begin'] + end, s['begin'] + begin))
@@ -253,6 +277,8 @@ def txtp(windows, output, loop=False):
                     lines.append("group = -S1 #p %d" % pad)
         if len(spans) > 1:
             lines.append("group = -L%d #@layer-v" % len(spans))
+        if trailing:
+            lines.append("group = -S1 #P %d" % trailing)
     lines.append("mode = segments")
     if loop:
         lines.extend(["loop_start_segment = 2", "loop_end_segment = 2"])
@@ -292,8 +318,7 @@ def main():
         mapping = json.loads(args.media_map.read_text(encoding='utf-8')) if args.media_map else {}
         rules, segments = select(manifest, args.playlist, args.segments)
         media = {}
-        for s in segments:
-            c = s['clip']
+        for c in (c for s in segments for c in segment_clips(s)):
             mid = c['media']
             if mid not in media:
                 path = args.media_dir / mapping.get(str(mid), '%d.%s' % (mid, c['extension']))

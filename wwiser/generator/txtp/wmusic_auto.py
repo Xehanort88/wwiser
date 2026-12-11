@@ -112,11 +112,14 @@ class AutoOverlap:
             if len(ids) == 1 and loop_from is None:
                 raise ValueError("single finite segment has no transition")
             rules, segments = overlap.select(manifest, pid, ids)
-            media = {s['clip']['media']: self.media(s['clip']) for s in segments}
+            media = {c['media']: self.media(c) for s in segments for c in overlap.segment_clips(s)}
             looping = loop_from is not None
-            windows = overlap.schedule([overlap.prepare(s, media) for s in segments],
-                                       rules, looping, loop_from or 0)
+            prepared = [overlap.prepare(s, media) for s in segments]
+            windows = overlap.schedule(prepared, rules, looping, loop_from or 0)
             suffix = '.overlap-ordered-audition' if candidate else '.overlap'
+            if any('clips' in s for s in prepared):
+                suffix += '-multiclip-candidate'
+                candidate = True
             target = legacy.with_name(legacy.stem + suffix + '.txtp')
             text = overlap.txtp(windows, target, looping)
             # Never overwrite an existing listening recipe, including user edits.
