@@ -31,9 +31,19 @@ class OverlapTests(unittest.TestCase):
             w.edge([rule((0,), (4,))], 0, 4)
 
     def test_no_speculative_precedence(self):
-        for rules in ([rule(), rule((1,), (2,))], [rule((1,), (2,)), rule()]):
+        specific = rule((1,), (2,), pre=False)
+        for rules in ([rule(), specific], [specific, rule()]):
             with self.assertRaises(ValueError):
                 w.resolve_rule(rules, 1, 2)
+
+    def test_equivalent_matches_do_not_need_precedence(self):
+        for rules in ([rule(), rule((1,), (2,))], [rule((1,), (2,)), rule()]):
+            self.assertEqual(w.resolve_rule(rules, 1, 2), 0)
+            self.assertEqual(w.schedule([seg(),seg(2)],rules),w.schedule([seg(),seg(2)],[rule()]))
+        with self.assertRaises(ValueError):
+            w.resolve_rule([rule(),rule((1,),(2,), future_field=1)],1,2)
+        with self.assertRaises(ValueError):
+            w.resolve_rule([rule(selectors={'cue':42}),rule((1,),(2,),selectors={'cue':42})],1,2)
 
     def test_direction_and_no_match(self):
         with self.assertRaises(ValueError):

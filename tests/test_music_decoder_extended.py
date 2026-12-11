@@ -97,3 +97,25 @@ class ExtendedPCMTests(unittest.TestCase):
                                allow_zero_bridge=used)
             actual,_=self.render(root,windows)
             self.compare(actual,expected)
+
+    def test_linear_transition_fades_with_clip_gain_pcm(self):
+        from wwiser.generator.txtp import wmusic_fades as f
+        source=[(960,-960)]*192
+        dest=[(1920,-1920)]*192
+        # A exits at 144; fade out 144..192; B starts at 96
+        # and fades in 96..144. Independent reference on the 48k clock.
+        expected=[]
+        for t in range(288):
+            av=960*max(0,min(1,(192-t)/48)) if t<192 else 0
+            bv=960*max(0,min(1,(t-96)/48)) if t>=96 else 0
+            expected.append((round(av+bv),round(-av-bv)))
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);info={}
+            for mid,samples in ((1,source),(2,dest)):
+                path=root/('%d.wav'%mid);write_pcm(path,samples);info[mid]=w.probe(CLI,path)
+            a=segment(clip(1,duration=4),id=1,duration=4,entry=0,exit=3)
+            b=segment(clip(2,duration=4,gain_db=-6.02059991328),id=2,duration=4,entry=1,exit=3)
+            windows=f.schedule([w.prepare(a,info),w.prepare(b,info)],
+                [rule(source_fade=[1,1,4],dest_fade=[1,0,4])],False,'end')
+            actual,_=self.render(root,windows)
+            self.compare(actual,expected,tolerance=2)

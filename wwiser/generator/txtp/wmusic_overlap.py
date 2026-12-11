@@ -17,15 +17,24 @@ ANY = 0xffffffff
 
 
 def resolve_rule(rules, src, dst, last_match=False):
-    """Unique direct segment match only; no unverified precedence."""
+    """Resolve direct matches only when the playback effect is unambiguous."""
     def matches(ids, value):
         return value in ids or (value != 0 and any(i in (-1, ANY) for i in ids))
     if not (0 <= src < ANY and 0 <= dst < ANY):
         raise ValueError("invalid concrete selector")
     found = [i for i, r in enumerate(rules)
              if matches(r['src'], src) and matches(r['dst'], dst)]
-    if not found or (len(found) != 1 and not last_match):
-        raise ValueError("no unique direct transition rule")
+    if not found:
+        raise ValueError("no matching direct transition rule")
+    if len(found) != 1 and not last_match:
+        # If every possible matching rule has the same complete payload
+        # (except selector ID lists), the ordering cannot change playback.
+        # Keep unknown fields in this comparison: never assume they are inert.
+        def effect(r):
+            return {k:v for k,v in r.items() if k not in ('src','dst')}
+        first = effect(rules[found[0]])
+        if any(effect(rules[i]) != first for i in found[1:]):
+            raise ValueError("no unique direct transition rule")
     index = found[-1] if last_match else found[0]
     r = rules[index]
     if any(r['selectors'].values()):
@@ -358,14 +367,25 @@ def txtp(windows, output, loop=False):
                 raise ValueError("unsupported track gain")
             gain_mod = ' #v %sdB' % format(gain, '.12f').rstrip('0').rstrip('.') if gain else ''
             transition = s.get('transition_fade')
-            if transition:
+            fade_in = s.get('transition_fade_in')
+            if transition or fade_in:
+                # Do not combine full-range fade commands at the same mixer
+                # level: vgmstream may cancel adjacent envelopes there.
+                if transition and fade_in:
+                    raise ValueError('two transition fades on one instance unsupported')
+                start, duration, shape = transition or fade_in
+                a,b = (1.0,0.0) if transition else (0.0,1.0)
+                fade_mod = ' #m0^%.1f~%.1f=%s@-1~%d+%d~-1' % (
+                    a,b,shape,s['begin']+start,duration)
                 if envelopes or gain:
-                    raise ValueError('combined transition and clip gain/envelopes unsupported')
-                start, duration, shape = transition
-                # Apply the fade in raw-media coordinates, then trim at a
-                # higher group so the authored clock survives window slicing.
-                lines.append('%s #i #B %d #m0^1.0~0.0=%s@-1~%d+%d~-1' %
-                             (name, s['begin'] + end, shape, s['begin'] + start, duration))
+                    if envelopes and s['begin']:
+                        raise ValueError('automated source begin trim not validated')
+                    lines.append('%s #i #B %d%s%s' % (name,s['begin']+end,
+                                 envelope_commands(envelopes),gain_mod))
+                    lines.append('group = -S1' + fade_mod)
+                else:
+                    # Preserve the original single-fade command form.
+                    lines.append('%s #i #B %d%s' % (name,s['begin']+end,fade_mod))
                 if s['begin'] + begin:
                     lines.append('group = -S1 #r %d' % (s['begin'] + begin))
                 if pad:
@@ -425,7 +445,7 @@ def main():
     p.add_argument('--loop-from', type=int, default=1,
                    help='1-based first repeating segment (requires --loop)')
     p.add_argument('--fade-offset-model', choices=('end', 'start'),
-                   help='Manual source-fade candidate, with last-serialized-rule precedence; not runtime verified')
+                   help='Manual transition-fade candidate, with last-serialized-rule precedence; not runtime verified')
     args = p.parse_args()
     try:
         manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
@@ -445,7 +465,7 @@ def main():
             windows = schedule(prepared, rules, args.loop, args.loop_from-1)
         recipe = txtp(windows, args.output, args.loop)
         if args.fade_offset_model:
-            recipe = '# Experimental source fade: %s offset hypothesis; last serialized matching rule; not runtime validated\n' % args.fade_offset_model + recipe
+            recipe = '# Experimental transition fades: %s offset hypothesis; last serialized matching rule; not runtime validated\n' % args.fade_offset_model + recipe
         with args.output.open('x', encoding='utf-8') as f:
             f.write(recipe)
         print("Experimental deterministic audition:", args.output)

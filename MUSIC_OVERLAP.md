@@ -250,3 +250,23 @@ Automatic recipes are labelled `-bridge-candidate`. This does not enable
 the unverified last-serialized-rule hypothesis. If a specific bridge rule
 and wildcard rule both match, automatic generation still refuses the edge.
 The decoder suite contains a synthetic zero-core bridge PCM oracle.
+
+
+## Equivalent matching rules and destination fades
+
+Automatic resolution may accept multiple matching rules only when their
+complete playback payloads (all fields except source/destination ID lists)
+are identical and the selector checks pass. Conflicting rule matches remain
+unsupported; this does not establish serialized precedence.
+
+Finite-pair manual fade candidates now allow source fade-out and/or
+destination fade-in, including simple clips with static attenuation or
+supported clip envelopes. The destination anchor is its entry cue plus the
+authored offset, using the same explicit start/end hypothesis as the source.
+Only fades wholly within the destination's enabled playback range are
+accepted. Separate mixer stages keep transition gain independent of clip
+envelopes and gain. The source-only self-loop behaviour is preserved;
+destination fades on repeating instances require a separate startup model
+and are still rejected. These hypotheses are not automatically selected.
+The decoder suite compares a linear dual-fade candidate with a gain stage
+against an independent synthetic PCM reference.
