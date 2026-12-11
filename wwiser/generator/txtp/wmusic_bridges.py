@@ -1,7 +1,7 @@
-"""Conservative, zero-fade transition bridge candidate planning.
+"""Bank-qualified transition bridge candidate planning.
 
-Uses separately rendered, bank-qualified transition segments. No rule-order
-guessing, runtime state selection, or invented transition audio.
+Automatic callers retain conservative zero-fade planning. Explicit manual
+fade candidates may use the stated offset and last-match hypotheses.
 """
 from . import wmusic_overlap as w
 
@@ -48,7 +48,7 @@ def prepare(item, media):
     return s
 
 
-def plan(segments, rules, loop, loop_from, records):
+def plan(segments, rules, loop, loop_from, records, *, fade_model=None):
     """Insert bridges per *edge occurrence*, then use ordinary timeline math.
 
     Return expanded raw segments, direct rules, expanded loop index and a
@@ -59,7 +59,11 @@ def plan(segments, rules, loop, loop_from, records):
     pairs = [(i,i+1) for i in range(len(segments)-1)]
     if loop:
         pairs.append((len(segments)-1,loop_from))
-    chosen = [rules[w.resolve_rule(rules,segments[i]['id'],segments[j]['id'])] for i,j in pairs]
+    if fade_model not in (None,'start','end'):
+        raise ValueError('invalid bridge fade model')
+    indices = [w.resolve_rule(rules,segments[i]['id'],segments[j]['id'],
+                              last_match=fade_model is not None) for i,j in pairs]
+    chosen = [rules[index] for index in indices]
     if not any(r.get('bridge') for r in chosen):
         return segments,rules,loop_from,False
     def matches(ids,sid):
@@ -70,18 +74,23 @@ def plan(segments, rules, loop, loop_from, records):
     expanded=[]; direct=[]; positions={}; links=[]
     for i,s in enumerate(segments):
         positions[i]=len(expanded)+1
-        expanded.append(dict(s,id=positions[i]))
+        item = dict(s,id=positions[i])
+        if fade_model:
+            item['segment_id'] = s['id']
+        expanded.append(item)
         if i >= len(chosen):
             continue
         r=chosen[i]
-        if r['sync']!=7 or r['entry']!=0 or any(r['source_fade'][:2]) or any(r['dest_fade'][:2]):
+        if r['sync']!=7 or r['entry']!=0:
+            raise ValueError('bridge candidate requires exit/entry sync')
+        if not fade_model and (any(r['source_fade'][:2]) or any(r['dest_fade'][:2])):
             raise ValueError('bridge candidate requires zero-fade exit/entry sync')
         bridge_id=r.get('bridge')
         if bridge_id:
             spec=r.get('bridge_spec')
             if not spec or spec.get('bank') is None:
                 raise ValueError('bridge metadata missing; regenerate banks')
-            if any(spec['fade_in'][:2]) or any(spec['fade_out'][:2]):
+            if not fade_model and (any(spec['fade_in'][:2]) or any(spec['fade_out'][:2])):
                 raise ValueError('bridge fades unsupported')
             key=(spec['bank'],bridge_id)
             options=records.get(key,[])
@@ -97,15 +106,52 @@ def plan(segments, rules, loop, loop_from, records):
                              or (spec['post'] and bridge['duration']>bridge['exit']))):
                 raise ValueError('zero-duration bridge has no enabled audio')
             bid=len(expanded)+1
-            expanded.append(dict(bridge,id=bid,_bridge=True))
-            links.append((positions[i],bid,None,r['post'],spec['pre']))
-            links.append((bid,None,pairs[i][1],spec['post'],r['pre']))
+            item = dict(bridge,id=bid,_bridge=True)
+            if fade_model:
+                item.update(segment_id=bridge_id,bank=spec['bank'])
+            expanded.append(item)
+            links.append((positions[i],bid,None,r['post'],spec['pre'],
+                          r['source_fade'],spec['fade_in'],indices[i]))
+            links.append((bid,None,pairs[i][1],spec['post'],r['pre'],
+                          spec['fade_out'],r['dest_fade'],indices[i]))
         else:
-            links.append((positions[i],None,pairs[i][1],r['post'],r['pre']))
-    for a,b,j,post,pre in links:
-        direct.append(dict(src=[a],dst=[b if b is not None else positions[j]],
-                           selectors={},sync=7,entry=0,bridge=None,post=bool(post),
-                           pre=bool(pre),source_fade=[0,0,4],dest_fade=[0,0,4]))
+            links.append((positions[i],None,pairs[i][1],r['post'],r['pre'],
+                          r['source_fade'],r['dest_fade'],indices[i]))
+    for a,b,j,post,pre,source,dest,index in links:
+        link = dict(src=[a],dst=[b if b is not None else positions[j]],
+                    selectors={},sync=7,entry=0,bridge=None,post=bool(post),
+                    pre=bool(pre),source_fade=source if fade_model else [0,0,4],
+                    dest_fade=dest if fade_model else [0,0,4])
+        if fade_model:
+            link['authored_rule'] = index
+        direct.append(link)
     # Link rules are unique because occurrence IDs are unique. The scheduler
     # computes the period including only each bridge's entry-to-exit region.
     return expanded,direct,positions[loop_from]-1,True
+
+
+def registry_data(records):
+    """Local operational sidecar; preserve ambiguous and unsafe variants."""
+    return dict(schema=1, bridges=[dict(bank=bank,segment=sid,variants=variants)
+                                  for (bank,sid),variants in sorted(records.items())])
+
+
+def load_registry(data):
+    if not isinstance(data,dict) or data.get('schema') != 1 or not isinstance(data.get('bridges'),list):
+        raise ValueError('invalid bridge registry schema')
+    records={}
+    for row in data['bridges']:
+        if not isinstance(row,dict):
+            raise ValueError('invalid bridge registry row')
+        bank,sid,variants=row.get('bank'),row.get('segment'),row.get('variants')
+        key=(bank,sid)
+        if (type(bank) is not int or type(sid) is not int or bank <= 0 or sid <= 0
+                or not isinstance(variants,list) or not variants or key in records):
+            raise ValueError('invalid or duplicate bridge registry identity')
+        for item in variants:
+            if item is not None and (not isinstance(item,dict) or item.get('id') != sid
+                    or item.get('bank') != bank or not isinstance(item.get('clips'),list)
+                    or not item['clips']):
+                raise ValueError('bridge registry variant identity mismatch')
+        records[key]=variants
+    return records

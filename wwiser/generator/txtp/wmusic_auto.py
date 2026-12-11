@@ -237,5 +237,8 @@ class AutoOverlap:
                        skipped_reasons=dict(Counter(r['reason'] for r in self.results if r['status']=='skipped')),
                        results=self.results)
         output.report(directory / '!music-overlap-summary.json', summary)
+        if self.bridge_records:
+            output.report(directory / '!music-overlap-bridges.json',
+                          bridges.registry_data(self.bridge_records))
         logging.info('music overlap summary: %s', summary['counts'])
         return summary

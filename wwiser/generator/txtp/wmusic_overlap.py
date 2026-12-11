@@ -234,6 +234,8 @@ def prepare(segment, media):
             result = wmusic_clips.prepare(segment, media, frames, media_key)
     if segment.get('bank') is not None:
         result['bank'] = segment['bank']
+    if 'segment_id' in segment:
+        result['segment_id'] = segment['segment_id']
     if segment.get('initial_delay_ms'):
         result['initial_delay'] = frames(segment['initial_delay_ms'], result['rate'])
     return result
@@ -471,6 +473,8 @@ def main():
                    help='1-based first repeating segment (requires --loop)')
     p.add_argument('--fade-offset-model', choices=('end', 'start'),
                    help='Manual transition-fade candidate, with last-serialized-rule precedence; not runtime verified')
+    p.add_argument('--bridge-records', type=Path,
+                   help='Local !music-overlap-bridges.json from automatic overlap generation; manual fade candidates only')
     args = p.parse_args()
     try:
         manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
@@ -479,23 +483,35 @@ def main():
         from .wmusic_auto import AutoOverlap
         resolver = AutoOverlap(args.media_dir, args.cli, media_map=args.media_map)
         rules, segments = select(manifest, args.playlist, args.segments)
-        media = resolver.resolve_media(segments)
-        prepared = [prepare(s, media) for s in segments]
+        from . import wmusic_bridges
+        loop_from = args.loop_from-1
+        bridged = False
+        if args.bridge_records and not args.fade_offset_model:
+            raise ValueError('bridge records require an explicit manual fade model')
         if args.fade_offset_model:
             from . import wmusic_fades
             if not args.output.name.endswith('-fade-candidate.txtp'):
                 raise ValueError('fade candidate requires output ending -fade-candidate.txtp')
+            records = (wmusic_bridges.load_registry(json.loads(args.bridge_records.read_text(encoding='utf-8')))
+                       if args.bridge_records else {})
+            segments,rules,loop_from,bridged = wmusic_bridges.plan(
+                segments,rules,args.loop,loop_from,records,fade_model=args.fade_offset_model)
+        media = resolver.resolve_media(segments)
+        prepared = [wmusic_bridges.prepare(s, media) for s in segments]
+        if args.fade_offset_model:
             windows = wmusic_fades.schedule(prepared, rules, args.loop, args.fade_offset_model,
-                                            args.loop_from-1)
+                                            loop_from, allow_zero_bridge=bridged)
         else:
-            windows = schedule(prepared, rules, args.loop, args.loop_from-1)
+            windows = schedule(prepared, rules, args.loop, loop_from)
         recipe = txtp(windows, args.output, args.loop)
         if args.fade_offset_model:
             recipe = '# Experimental transition fades: %s offset hypothesis; last serialized matching rule; not runtime validated\n' % args.fade_offset_model + recipe
+            if bridged:
+                recipe = '# Experimental bridge fade anchors: entry/exit cue hypotheses; not runtime validated\n' + recipe
         with args.output.open('x', encoding='utf-8') as f:
             f.write(recipe)
         print("Experimental deterministic audition:", args.output)
-    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
         p.exit(2, "Unsupported or failed: %s. Legacy TXTP unchanged.\n" % exc)
 
 

@@ -6,7 +6,7 @@ SHAPES = {0:'E', 1:'p', 2:'p', 3:'Q', 4:'T', 5:'H', 6:'P', 7:'P', 8:'L'}
 IN_SHAPES = {0:'L', 1:'P', 2:'P', 3:'H', 4:'T', 5:'Q', 6:'p', 7:'p', 8:'E'}
 
 
-def schedule(segments, rules, loop, model, loop_from=0):
+def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=False):
     """Compile explicit per-occurrence fade candidates on the segment clock.
 
     Last serialized match and both offset anchors remain manual hypotheses.
@@ -40,24 +40,35 @@ def schedule(segments, rules, loop, model, loop_from=0):
     def instance(s,incoming,outgoing):
         item = dict(s, incoming_rule=incoming[2] if incoming else None,
                     outgoing_rule=outgoing[2] if outgoing else None)
+        if incoming and 'authored_rule' in rules[incoming[2]]:
+            item['incoming_authored_rule'] = rules[incoming[2]]['authored_rule']
+        if outgoing and 'authored_rule' in rules[outgoing[2]]:
+            item['outgoing_authored_rule'] = rules[outgoing[2]]['authored_rule']
+        begin = 0 if incoming is None or incoming[1] else s['e']
+        enabled_end = s['t'] if outgoing is None or outgoing[0] else s['x']
+        bridge = allow_zero_bridge and s.get('_bridge')
         if incoming:
             r = rules[incoming[2]]
             fade = r['dest_fade']
             if any(fade[:2]):
                 start,duration,shape = envelope(s,fade,True)
                 begin = 0 if incoming[1] else s['e']
-                if start < begin or start+duration > s['t']:
+                if start < begin or start+duration > (enabled_end if bridge else s['t']):
                     raise ValueError('unsupported destination fade window')
                 item['transition_fade_in'] = start,duration,shape
         if outgoing:
             r = rules[outgoing[2]]
             fade = r['source_fade']
             if any(fade[:2]):
-                if not outgoing[0]:
+                if not outgoing[0] and not bridge:
                     raise ValueError('source fade requires post-exit enabled')
                 start,duration,shape = envelope(s,fade,False)
                 end = start+duration
-                if start < s['e'] or start >= s['t'] or end < s['x']:
+                # A bridge can fade within enabled pre-entry audio, even
+                # when entry and exit coincide. A disabled post-exit region
+                # must never be enabled by the fade hypothesis.
+                if (start < (begin if bridge else s['e']) or start >= enabled_end
+                        or end < s['x'] or (not outgoing[0] and end != s['x'])):
                     raise ValueError('unsupported source fade window')
                 item.update(t=min(s['t'],end),transition_fade=(start,duration,shape))
         if (item.get('transition_fade') or item.get('transition_fade_in')) and any(
@@ -65,7 +76,7 @@ def schedule(segments, rules, loop, model, loop_from=0):
             raise ValueError('transition fades across source repetition not validated')
         return item
 
-    windows = w.schedule(segments,rules,loop,loop_from,
+    windows = w.schedule(segments,rules,loop,loop_from,allow_zero_bridge=allow_zero_bridge,
                          edge_resolver=resolve,instance_factory=instance)
     if not found_fade:
         raise ValueError('no authored fade on selected edges')

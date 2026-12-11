@@ -294,3 +294,30 @@ A separate PCM oracle covers a one-shot prefix followed by two repeating
 segments, including an inbound fade extending across the first nominal
 loop boundary, distinct wrap offsets, overlapping outgoing fades and long
 tails. It checks exact frame counts, samplewise products, seeking and reset.
+
+
+## Manual bridge fade candidates
+
+The explicit fade model can now expand bank-qualified transition objects
+into a source-to-bridge and bridge-to-destination edge, preserving all four
+authored fade fields and the four independent pre/post flags. Bridge fade-in
+is anchored to its entry cue and fade-out to its exit cue under the chosen
+start/end hypothesis. These are candidate semantics, not verified Wwise
+runtime semantics. A zero-core bridge does not advance the musical clock;
+a positive core contributes its entry-to-exit length. A pre-only zero-core
+bridge may fade within its enabled pre-entry range; a fade cannot enable
+a disabled post-exit region. Unsupported windows are rejected.
+
+Automatic generation remains zero-fade only. When automatic overlap
+generation captures transition objects, it writes a local
+`!music-overlap-bridges.json` operational registry (including ambiguous
+or unsafe variants) beside the existing summary. Regenerate it from the
+same banks and render session as the playlist manifest. Do not mix stale
+registries from other banks or sessions. To audition a bridge fade use the
+manual scheduler's existing `--fade-offset-model start|end` option plus
+`--bridge-records path/to/!music-overlap-bridges.json`, and an output
+ending `-fade-candidate.txtp`. Last serialized rule precedence remains an
+explicit hypothesis, not an automatic default. The registry contains
+metadata only, no audio; keep it local. Existing listening recipes are
+exclusive-created and never overwritten. No decoder modification needed
+for the tested linear candidates.
