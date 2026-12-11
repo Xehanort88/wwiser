@@ -72,3 +72,28 @@ class ExtendedPCMTests(unittest.TestCase):
             for pos in (1,671,672,673,1343,1344,1500):
                 seek,_=self.render(root,windows,True,('-k',str(pos)),name='seek'+str(pos))
                 self.compare(seek,expected[pos:])
+
+    def test_zero_core_bridge_pcm(self):
+        from wwiser.generator.txtp import wmusic_bridges as b
+        from test_music_bridges import brule
+        source=[(100+i%37,-100-i%31) for i in range(192)]
+        dest=[(-200+i%41,200-i%43) for i in range(192)]
+        bridge=[(50+i%17,80-i%19) for i in range(96)]
+        # Source exit at 144; bridge coincident cues at 48, destination entry
+        # at 48. Both bridge and destination start at 96, not at 144+96.
+        expected=[[0,0] for _ in range(288)]
+        for start,samples in ((0,source),(96,dest),(96,bridge)):
+            for i,(a,c) in enumerate(samples):
+                expected[start+i][0]+=a;expected[start+i][1]+=c
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);info={}
+            for mid,samples in ((1,source),(2,dest),(3,bridge)):
+                path=root/('%d.wav'%mid);write_pcm(path,samples);info[mid]=w.probe(CLI,path)
+            items=[segment(clip(1,duration=4),id=1,duration=4,entry=0,exit=3),
+                   segment(clip(2,duration=4),id=2,duration=4,entry=1,exit=3)]
+            tr=segment(clip(3,duration=2),id=3,duration=2,entry=1,exit=1)
+            items,rules,start,used=b.plan(items,[brule()],False,0,{(1,3):[tr]})
+            windows=w.schedule([b.prepare(s,info) for s in items],rules,
+                               allow_zero_bridge=used)
+            actual,_=self.render(root,windows)
+            self.compare(actual,expected)

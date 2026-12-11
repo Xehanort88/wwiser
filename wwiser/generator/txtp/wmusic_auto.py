@@ -3,7 +3,7 @@ import json
 import logging
 from pathlib import Path
 import subprocess
-from . import wmusic_overlap as overlap, wmusic_output as output
+from . import wmusic_overlap as overlap, wmusic_output as output, wmusic_bridges as bridges
 
 LIMIT = 128
 
@@ -89,6 +89,9 @@ class AutoOverlap:
         self.probes = {}
         self.results = []
         self.duplicate_attempts = set()
+        self.bridge_records = {}
+        self.deferred = []
+        self.finishing = False
         for path in sorted(self.root.rglob('*')):
             if path.is_file() and path.stem.isdigit():
                 self.index.setdefault(path.name.lower(), []).append(path)
@@ -122,6 +125,24 @@ class AutoOverlap:
                 raise ValueError('media ID %s reused across banks; explicit bank:media mapping required' % c['media'])
         return {overlap.media_key(c): self.media(c) for c in clips}
 
+    def register_bridge(self, manifest, sid):
+        try:
+            key, record = bridges.extract(manifest,sid)
+        except (ValueError, KeyError, TypeError) as exc:
+            logging.warning('music overlap bridge not eligible: %s',exc)
+            # An unsafe render variant is not evidence of a safe unique bridge.
+            # Mark every matching segment identity in this tree ambiguous.
+            def visit(n):
+                if n['segment']==sid and n['bank'] is not None:
+                    self.bridge_records.setdefault((n['bank'],sid),[]).append(None)
+                for ch in n['children']:
+                    visit(ch)
+            visit(manifest['tree'])
+            return
+        options=self.bridge_records.setdefault(key,[])
+        if record not in options:
+            options.append(record)
+
     def generate(self, legacy, manifest):
         legacy = Path(legacy)
         try:
@@ -129,11 +150,20 @@ class AutoOverlap:
             if len(ids) == 1 and loop_from is None:
                 raise ValueError("single finite segment has no transition")
             rules, segments = overlap.select(manifest, pid, ids)
-            media = self.resolve_media(segments)
             looping = loop_from is not None
-            prepared = [overlap.prepare(s, media) for s in segments]
-            windows = overlap.schedule(prepared, rules, looping, loop_from or 0)
+            expanded_loop = loop_from or 0
+            bridged = False
+            if any(r.get('bridge') for r in rules):
+                segments,rules,expanded_loop,bridged = bridges.plan(
+                    segments,rules,looping,expanded_loop,self.bridge_records)
+            media = self.resolve_media(segments)
+            prepared = [bridges.prepare(s, media) for s in segments]
+            windows = overlap.schedule(prepared, rules, looping, expanded_loop,
+                                       allow_zero_bridge=bridged)
             suffix = '.overlap-ordered-audition' if candidate else '.overlap'
+            if bridged:
+                suffix += '-bridge-candidate'
+                candidate = True
             if any('clips' in s for s in prepared):
                 suffix += '-multiclip-candidate'
                 candidate = True
@@ -170,6 +200,9 @@ class AutoOverlap:
 
     def write(self, legacy, manifest, reason=None):
         legacy = Path(legacy)
+        if not reason and not self.finishing and bridges.referenced(manifest):
+            self.deferred.append((legacy,manifest))
+            return dict(status='deferred')
         result = (dict(status='skipped', reason=reason,
                        existing_recipes=output.existing_recipes(legacy)) if reason
                   else self.generate(legacy, manifest))
@@ -194,6 +227,10 @@ class AutoOverlap:
 
     def finish(self, directory):
         from collections import Counter
+        self.finishing = True
+        for legacy,manifest in self.deferred:
+            self.write(legacy,manifest)
+        self.deferred.clear()
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         summary = dict(counts=dict(Counter(r['status'] for r in self.results)),

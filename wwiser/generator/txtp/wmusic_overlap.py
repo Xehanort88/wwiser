@@ -43,7 +43,7 @@ def edge(rules, src, dst):
     return bool(r['post']), bool(r['pre'])
 
 
-def capture(root, issues=()):
+def capture(root, issues=(), include_segment=False):
     """Snapshot authored tree before simplification. Never mutate it."""
     from ..render.bnode_rules import rule_data
     def node(n):
@@ -82,7 +82,8 @@ def capture(root, issues=()):
         d['children'] = [node(ch) for ch in n.children]
         return d
     def contains(n):
-        return n.config.playlist_id is not None or any(contains(ch) for ch in n.children)
+        return (n.config.playlist_id is not None or (include_segment and n.config.segment_id is not None)
+                or any(contains(ch) for ch in n.children))
     return dict(schema=2, issues=list(issues), tree=node(root)) if contains(root) else None
 
 
@@ -251,7 +252,7 @@ def _prepare_simple(segment, media):
                 envelopes=envelopes, gain_db=c.get('gain_db', 0), **m)
 
 
-def schedule(segments, rules, loop=False, loop_from=0):
+def schedule(segments, rules, loop=False, loop_from=0, allow_zero_bridge=False):
     """Return windows of (segment, local begin, local end, output pad).
     Finite sequences use absolute positions. Loop mode supports a finite
     prefix followed by a repeating sequence, including multi-cycle tails.
@@ -259,7 +260,10 @@ def schedule(segments, rules, loop=False, loop_from=0):
     if not segments:
         raise ValueError("empty sequence")
     for s in segments:
-        if not 0 <= s['e'] < s['x'] <= s['t']:
+        valid = 0 <= s['e'] < s['x'] <= s['t']
+        if allow_zero_bridge and s.get('_bridge'):
+            valid = 0 <= s['e'] <= s['x'] <= s['t'] and s['t'] > 0
+        if not valid:
             raise ValueError("invalid prepared cues")
     if len({(s['rate'], s['channels']) for s in segments}) != 1:
         raise ValueError("mixed sample rates or channel counts")

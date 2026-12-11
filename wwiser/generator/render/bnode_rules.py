@@ -192,10 +192,15 @@ def rule_data(rule):
     """Lossless fields needed by the restricted overlap scheduler."""
     def fade(obj):
         return [obj.time, obj.offset, obj.curve]
-    return dict(src=rule.src_ids, dst=rule.dst_ids,
+    data = dict(src=rule.src_ids, dst=rule.dst_ids,
                 sync=rule.rsrc.type, entry=rule.rdst.type,
                 post=rule.rsrc.play, pre=rule.rdst.play,
                 source_fade=fade(rule.rsrc.fade),
                 dest_fade=fade(rule.rdst.fade),
                 bridge=rule.rtrn.tid if rule.rtrn else None,
                 selectors=rule.selectors)
+    if rule.rtrn:
+        tr = rule.rtrn
+        data['bridge_spec'] = dict(bank=tr.ntid.get_root().get_id(),
+            pre=tr.pre, post=tr.post, fade_in=fade(tr.fin), fade_out=fade(tr.fout))
+    return data

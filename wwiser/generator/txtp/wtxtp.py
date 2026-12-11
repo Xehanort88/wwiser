@@ -109,7 +109,17 @@ class Txtp(object):
                 # legacy printer's optional listening-volume adjustment.
                 if self.txtpcache.volume_master or self.txtpcache.x_silence_all or self.txtpcache.x_noloops:
                     self.mark_overlap_issue("explicit master gain/silence/no-loop override unsupported")
-                self._overlap_manifest = wmusic_overlap.capture(self._troot, self._overlap_issues)
+                auto = getattr(self.txtpcache, 'music_overlap_auto', None)
+                bridge = self._namer.btransition if auto else None
+                self._overlap_manifest = wmusic_overlap.capture(self._troot, self._overlap_issues,
+                                                               include_segment=bool(bridge))
+                if bridge:
+                    # Legacy renderer renders registered transition segments
+                    # after the playlist; defer their experimental consumers.
+                    data = self._overlap_manifest
+                    self._overlap_manifest = None
+                    if data:
+                        auto.register_bridge(data, bridge.tid)
             except Exception as exc:
                 logging.warning("music overlap metadata unavailable: %s", exc)
                 self._overlap_manifest = None

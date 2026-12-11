@@ -230,3 +230,23 @@ trailing silence, static attenuation, initial delay, seeking and reset.
 No game audio or bank is uploaded. Results establish decoder behavior,
 not equivalence to the Wwise runtime. The job is required to report actual
 test results rather than silently skip the decoder suite.
+
+
+## Zero-fade bridge candidates
+
+The experimental automatic generator defers playlists referencing transition
+segments until the normal renderer has visited its registered transition
+objects. It snapshots those objects before simplification, without modifying
+legacy generation. A bridge must resolve to one eligible bank-qualified
+segment; missing, unsafe or ambiguous bridge variants are rejected.
+Each selected edge inserts a separate bridge instance with independent
+pre-entry and post-exit flags. Coincident bridge entry and exit markers are
+supported: the bridge can add overlapping audio without lengthening the
+musical period. Its entry-to-exit core contributes to the period otherwise.
+Only zero transition fades, exit/entry synchronization and unique rule
+matches are supported. Source and destination flags are preserved separately
+from bridge flags. Ordinary no-bridge recipes are unchanged.
+Automatic recipes are labelled `-bridge-candidate`. This does not enable
+the unverified last-serialized-rule hypothesis. If a specific bridge rule
+and wildcard rule both match, automatic generation still refuses the edge.
+The decoder suite contains a synthetic zero-core bridge PCM oracle.
