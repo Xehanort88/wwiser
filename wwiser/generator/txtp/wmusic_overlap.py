@@ -95,12 +95,27 @@ def select(manifest, playlist, ids):
     if len(matches) != 1 or matches[0][1]:
         raise ValueError("playlist absent, ambiguous, or has gain/delay/state")
     p = matches[0][0]
+    def descendants(n, inherited=False):
+        bad = inherited or unsafe(n) or n['switch']
+        if n is not p and n['playlist'] is not None:
+            return  # a different rule scope
+        if n['segment'] is not None:
+            yield n, bad
+            return
+        for ch in n['children']:
+            yield from descendants(ch, bad)
+    available = list(descendants(p))
+    known = {n['segment'] for n, _ in available}
+    for rule in p['rules']:
+        if any(i not in known and i not in (0, -1, ANY)
+               for i in rule['src'] + rule['dst']):
+            raise ValueError("unresolved non-segment selector in playlist scope")
     segments = []
     for sid in ids:
-        candidates = [n for n in walk(p) if n['segment'] == sid]
-        if not candidates or any(n != candidates[0] for n in candidates):
-            raise ValueError("segment absent or ambiguous")
-        s = candidates[0]
+        candidates = [(n, bad) for n, bad in available if n['segment'] == sid]
+        if not candidates or any(bad or n != candidates[0][0] for n, bad in candidates):
+            raise ValueError("segment absent, ambiguous, or unsafe path")
+        s = candidates[0][0]
         nodes = list(walk(s))
         if any(unsafe(n) or n['switch'] or n['playlist'] is not None
                or n['type'] in ('RC', 'RS', 'SS') or n['loop'] not in (None, 1)
@@ -125,6 +140,8 @@ def prepare(segment, media):
     c = segment['clip']
     m = media[c['media']]
     rate = m['rate']
+    if rate <= 0 or m['samples'] <= 0:
+        raise ValueError("invalid media metadata")
     t, e, x = [frames(segment[k], rate) for k in ('duration', 'entry', 'exit')]
     begin = frames(c['begin'], rate)
     if not 0 <= e < x <= t:
@@ -143,6 +160,9 @@ def schedule(segments, rules, loop=False):
     """
     if not segments:
         raise ValueError("empty sequence")
+    for s in segments:
+        if not 0 <= s['e'] < s['x'] <= s['t']:
+            raise ValueError("invalid prepared cues")
     if len({(s['rate'], s['channels']) for s in segments}) != 1:
         raise ValueError("mixed sample rates or channel counts")
     if segments[0]['channels'] != 2:

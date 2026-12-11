@@ -95,7 +95,7 @@ class Txtp(object):
     def write(self):
         if not self._troot: #empty txtp (in rare cases)
             return
-        if self.txtpcache.music_overlap:
+        if getattr(self.txtpcache, 'music_overlap', False):
             from . import wmusic_overlap
             try:
                 self._overlap_manifest = wmusic_overlap.capture(self._troot)
