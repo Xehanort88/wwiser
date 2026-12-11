@@ -96,3 +96,17 @@ them with the configured executable, then compare every sample against an
 independently constructed timeline. They require exact sample count and at
 most one PCM16 quantisation unit difference. No game files are needed.
 Without the variable, the decoder tests are explicitly skipped.
+
+
+## Context hardening
+
+Regenerate overlap metadata with the current version (schema 2); older
+manifests lack renderer completeness checks. Missing or filtered HIRC
+references, non-normal music track selection, empty rendered children, nested
+segment/playlist scopes and explicit matching start/stop rules are rejected
+rather than silently interpreted. A stop rule does not affect a repeating
+audition that never requests a stop. Nonzero explicit listening master gain,
+silence and no-loop overrides are refused; the experimental output uses
+authored unity gain, not legacy auto-volume adjustments. Decoder probes time
+out after 60 seconds. A skipped result lists existing overlap recipes that
+may now be stale, without deleting or overwriting them.

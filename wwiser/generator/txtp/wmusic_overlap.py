@@ -42,7 +42,7 @@ def edge(rules, src, dst):
     return bool(r['post']), bool(r['pre'])
 
 
-def capture(root):
+def capture(root, issues=()):
     """Snapshot authored tree before simplification. Never mutate it."""
     from ..render.bnode_rules import rule_data
     def node(n):
@@ -81,7 +81,7 @@ def capture(root):
         return d
     def contains(n):
         return n.config.playlist_id is not None or any(contains(ch) for ch in n.children)
-    return dict(schema=1, tree=node(root)) if contains(root) else None
+    return dict(schema=2, issues=list(issues), tree=node(root)) if contains(root) else None
 
 
 def write_manifest(outname, data):
@@ -89,10 +89,16 @@ def write_manifest(outname, data):
         json.dump(data, f, indent=2, allow_nan=False)
 
 
+def check_manifest(manifest):
+    if manifest['schema'] not in (1, 2):
+        raise ValueError("unknown manifest schema")
+    if manifest.get('issues'):
+        raise ValueError("incomplete render context: " + '; '.join(manifest['issues']))
+
+
 def select(manifest, playlist, ids):
     """Explicit audition in a single playlist; do not simulate random paths."""
-    if manifest['schema'] != 1:
-        raise ValueError("unknown manifest schema")
+    check_manifest(manifest)
     def walk(n):
         yield n
         for ch in n['children']:
@@ -100,9 +106,10 @@ def select(manifest, playlist, ids):
     def unsafe(n):
         return n['gain'] or n['delay'] or n['dynamic'] or n['event']
     def locate(n, inherited=False):
-        bad = inherited or unsafe(n)
+        bad = inherited or unsafe(n) or n['switch']
         if n['playlist'] == playlist:
             yield n, bad
+        bad = bad or n['playlist'] is not None or n['segment'] is not None
         for ch in n['children']:
             yield from locate(ch, bad)
     matches = list(locate(manifest['tree']))
@@ -132,6 +139,8 @@ def select(manifest, playlist, ids):
         s = candidates[0][0]
         nodes = list(walk(s))
         if any(unsafe(n) or n['switch'] or n['playlist'] is not None
+               or (n is not s and n['segment'] is not None)
+               or (not n['children'] and 'clip' not in n)
                or n['type'] in ('RC', 'RS', 'SS') or n['loop'] not in (None, 1)
                or (len(n['children']) > 1 and n['type'] != 'L')
                for n in nodes):
@@ -211,6 +220,14 @@ def schedule(segments, rules, loop=False, loop_from=0):
         raise ValueError("invalid rate")
     if segments[0]['channels'] != 2:
         raise ValueError("initial implementation supports stereo only")
+    # A manual audition may start without a matching explicit start rule.
+    # Do not silently disregard an authored matching boundary rule.
+    def matches(ids, sid):
+        return sid in ids or -1 in ids or ANY in ids
+    if any(0 in r['src'] and matches(r['dst'], segments[0]['id']) for r in rules):
+        raise ValueError("explicit start transition unsupported")
+    if not loop and any(0 in r['dst'] and matches(r['src'], segments[-1]['id']) for r in rules):
+        raise ValueError("explicit stop transition unsupported")
     if loop:
         return wmusic_timeline.repeating(segments, lambda a,b: edge(rules,a,b), loop_from)
     if loop_from:
@@ -288,7 +305,7 @@ def txtp(windows, output, loop=False):
 def probe(cli, path):
     out = subprocess.run([str(cli), '-m', str(path)], check=True,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True).stdout
+                         text=True, timeout=60).stdout
     def number(pattern):
         m = re.search(pattern, out, re.MULTILINE)
         if not m:
@@ -315,6 +332,8 @@ def main():
     args = p.parse_args()
     try:
         manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
+        if manifest.get('schema') != 2:
+            raise ValueError('regenerate metadata with the current wwiser before scheduling')
         mapping = json.loads(args.media_map.read_text(encoding='utf-8')) if args.media_map else {}
         rules, segments = select(manifest, args.playlist, args.segments)
         media = {}

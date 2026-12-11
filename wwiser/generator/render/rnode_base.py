@@ -79,6 +79,7 @@ class RN_CAkHircNode(object):
         builder = self._builder
         bnode = builder._get_bnode(bank_id, tid, idtype, nbankid_target=nbankid)
         if not bnode:
+            txtp.mark_overlap_issue('unresolved HIRC %s in bank %s' % (tid, bank_id))
             return
 
         # filter HIRC nodes (for example drop unwanted calls to layered ActionPlay)
@@ -86,6 +87,7 @@ class RN_CAkHircNode(object):
         if filter and filter.active:
             generate = filter.allow_inner(bnode.node, bnode.nsid, bnode=bnode)
             if not generate:
+                txtp.mark_overlap_issue('filtered HIRC %s in bank %s' % (tid, bank_id))
                 return
 
         #logging.debug("next: %s %s > %s", self.node.get_name(), self.sid, tid)
