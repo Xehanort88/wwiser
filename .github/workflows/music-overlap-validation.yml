@@ -1,0 +1,44 @@
+name: Experimental music overlap validation
+
+on:
+  push:
+    branches:
+      - experimental/music-overlap-hardened
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile and run unit suite
+        run: |
+          python -m compileall -q wwiser tests
+          python -m unittest discover -s tests -v
+      - name: Compare synthetic legacy TXTP against original baseline
+        shell: bash
+        run: |
+          git worktree add --detach ../wwiser-baseline 9412b38be555cc16c37e455f8393539de4013548
+          python tests/music_integration_smoke.py ../wwiser-baseline > baseline.txt
+          python tests/music_integration_smoke.py . --experimental > experimental.txt
+          diff -u baseline.txt experimental.txt
+          git worktree remove ../wwiser-baseline
+      - name: Build and smoke test CLI
+        run: |
+          python build.py
+          python bin/wwiser.pyz --help
+          python -m wwiser.generator.txtp.wmusic_overlap --help

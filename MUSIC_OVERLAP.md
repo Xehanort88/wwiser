@@ -166,3 +166,14 @@ a bare numeric filename cannot establish the intended identity. The manual
 scheduler uses the same resolver. Bank qualification derives from the
 rendered source bank, not a guessed filename. Regenerate the manifest to
 include it. This does not resolve ambiguous duplicate banks of the same ID.
+
+
+## Full checkout validation
+
+The branch-only validation workflow runs the unit tests, a synthetic bank
+parser and actual render-tree/printer smoke test, a comparison against the
+original master baseline, and the pyz build and CLI help smoke test on
+Windows and Linux. It does not publish releases or access original game
+assets. The synthetic fixture is not a full original music bank and does
+not establish Wwise runtime or actual PCM equivalence. Local decoder tests
+remain optional.
