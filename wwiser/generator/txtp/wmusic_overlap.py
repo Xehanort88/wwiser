@@ -474,7 +474,9 @@ def main():
     p.add_argument('--fade-offset-model', choices=('end', 'start'),
                    help='Manual transition-fade candidate, with last-serialized-rule precedence; not runtime verified')
     p.add_argument('--bridge-records', type=Path,
-                   help='Local !music-overlap-bridges.json from automatic overlap generation; manual fade candidates only')
+                   help='Local !music-overlap-bridges.json from automatic overlap generation; manual candidates only')
+    p.add_argument('--bridge-rule-order', choices=('last-serialized',),
+                   help='Explicit zero-fade bridge rule-order hypothesis, not runtime verified')
     args = p.parse_args()
     try:
         manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
@@ -486,24 +488,33 @@ def main():
         from . import wmusic_bridges
         loop_from = args.loop_from-1
         bridged = False
-        if args.bridge_records and not args.fade_offset_model:
-            raise ValueError('bridge records require an explicit manual fade model')
-        if args.fade_offset_model:
+        if args.bridge_rule_order and args.fade_offset_model:
+            raise ValueError('choose either the zero-fade bridge hypothesis or a fade-offset model')
+        manual_bridge = args.bridge_rule_order is not None
+        if args.bridge_records and not (args.fade_offset_model or manual_bridge):
+            raise ValueError('bridge records require an explicit manual candidate model')
+        if args.fade_offset_model or manual_bridge:
             from . import wmusic_fades
-            if not args.output.name.endswith('-fade-candidate.txtp'):
-                raise ValueError('fade candidate requires output ending -fade-candidate.txtp')
+            suffix = '-bridge-candidate.txtp' if manual_bridge else '-fade-candidate.txtp'
+            if not args.output.name.endswith(suffix):
+                raise ValueError('manual candidate requires output ending ' + suffix)
             records = (wmusic_bridges.load_registry(json.loads(args.bridge_records.read_text(encoding='utf-8')),manifest)
                        if args.bridge_records else {})
             segments,rules,loop_from,bridged = wmusic_bridges.plan(
-                segments,rules,args.loop,loop_from,records,fade_model=args.fade_offset_model)
+                segments,rules,args.loop,loop_from,records,fade_model=args.fade_offset_model,
+                last_match=manual_bridge)
+            if manual_bridge and not bridged:
+                raise ValueError('selected edges have no bridge')
         media = resolver.resolve_media(segments)
         prepared = [wmusic_bridges.prepare(s, media) for s in segments]
         if args.fade_offset_model:
             windows = wmusic_fades.schedule(prepared, rules, args.loop, args.fade_offset_model,
                                             loop_from, allow_zero_bridge=bridged)
         else:
-            windows = schedule(prepared, rules, args.loop, loop_from)
+            windows = schedule(prepared, rules, args.loop, loop_from, allow_zero_bridge=bridged)
         recipe = txtp(windows, args.output, args.loop)
+        if manual_bridge:
+            recipe = '# Experimental zero-fade bridge: last serialized matching rule hypothesis; not runtime validated\n' + recipe
         if args.fade_offset_model:
             recipe = '# Experimental transition fades: %s offset hypothesis; last serialized matching rule; not runtime validated\n' % args.fade_offset_model + recipe
             if bridged:

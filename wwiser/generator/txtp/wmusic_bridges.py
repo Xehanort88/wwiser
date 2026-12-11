@@ -48,7 +48,7 @@ def prepare(item, media):
     return s
 
 
-def plan(segments, rules, loop, loop_from, records, *, fade_model=None):
+def plan(segments, rules, loop, loop_from, records, *, fade_model=None, last_match=False):
     """Insert bridges per *edge occurrence*, then use ordinary timeline math.
 
     Return expanded raw segments, direct rules, expanded loop index and a
@@ -62,7 +62,7 @@ def plan(segments, rules, loop, loop_from, records, *, fade_model=None):
     if fade_model not in (None,'start','end'):
         raise ValueError('invalid bridge fade model')
     indices = [w.resolve_rule(rules,segments[i]['id'],segments[j]['id'],
-                              last_match=fade_model is not None) for i,j in pairs]
+                              last_match=last_match or fade_model is not None) for i,j in pairs]
     chosen = [rules[index] for index in indices]
     if not any(r.get('bridge') for r in chosen):
         return segments,rules,loop_from,False

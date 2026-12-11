@@ -106,3 +106,40 @@ class BridgeFadeTests(unittest.TestCase):
                 self.assertEqual(b.load_registry(json.loads(registry.read_text())),{})
                 with self.assertRaises(ValueError):
                     b.load_registry(json.loads(registry.read_text()),m)
+
+
+    def test_zero_fade_conflicting_rule_order_explicit_cli(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t); (root/'decoder').touch()
+            for i in (1,2,3): (root/('%d.wem'%i)).touch()
+            m=manifest(leaf(1),leaf(2)); m['schema']=2
+            m['tree']['rules']=[rule(),brule()]
+            tr=leaf(3)['children'][0];tr.update(duration=120,entry=10,exit=10)
+            auto=a.AutoOverlap(root,root/'decoder')
+            def probe(cli,path): return dict(path=str(path),rate=1000,channels=2,samples=120)
+            legacy=root/'Track.txtp'; legacy.write_text('legacy')
+            with patch.object(w,'probe',side_effect=probe):
+                self.assertEqual(auto.write(legacy,m)['status'],'deferred')
+                auto.register_bridge(dict(schema=2,tree=node(children=[tr])),3)
+                self.assertEqual(auto.finish(root)['counts'],{'skipped':1})
+                registry=root/'!music-overlap-bridges.json'
+                manifest_path=root/'playlist.json'; manifest_path.write_text(json.dumps(m))
+                target=root/'Track-manual-bridge-candidate.txtp'
+                args=['wmusic_overlap',str(manifest_path),'--playlist','9','--segments','1','2',
+                      '--media-dir',str(root),'--cli',str(root/'decoder'),'--output',str(target),
+                      '--bridge-records',str(registry)]
+                with patch('sys.argv',args):
+                    with self.assertRaises(SystemExit): w.main()
+                self.assertFalse(target.exists())
+                with patch('sys.argv',args+['--bridge-rule-order','last-serialized']):
+                    w.main()
+                recipe=target.read_text()
+                self.assertIn('last serialized matching rule hypothesis',recipe)
+                self.assertIn('3.wem',recipe)
+                self.assertNotIn('#m0^',recipe)
+                self.assertEqual(legacy.read_text(),'legacy')
+                self.assertFalse((root/'Track.overlap-bridge-candidate.txtp').exists())
+        items,records=inputs()
+        r=brule(fade_out=[10,10,4])
+        with self.assertRaises(ValueError):
+            b.plan(items,[rule(),r],False,0,records,last_match=True)

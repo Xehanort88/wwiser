@@ -327,3 +327,12 @@ manifests. The manual CLI rejects a registry not associated with the
 selected manifest; a subsequent completed run with no captured bridges
 clears the tool-owned registry if present. Fingerprints do not prove that
 original bank or media bytes are unchanged; regenerate after changing them.
+
+
+For a zero-fade bridge blocked solely by conflicting direct rules, the
+manual scheduler also accepts `--bridge-rule-order last-serialized` plus
+the matching `--bridge-records` registry and an output ending
+`-bridge-candidate.txtp`. This separately labelled hypothesis does not
+invent fade commands, and refuses any selected authored fade rather than
+dropping it. It is mutually exclusive with the fade-offset model. The
+ordinary automatic resolver continues to refuse conflicting payloads.
