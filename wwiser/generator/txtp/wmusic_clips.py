@@ -56,8 +56,6 @@ def expand(spans, allow_silent=False):
         fades = {k:s[k] for k in ('transition_fade','transition_fade_in') if k in s}
         for c in s['clips']:
             if fades:
-                if c.get('repeated'):
-                    raise ValueError('transition fades across source repetition not validated')
                 c = dict(c, transition_clip_start=c['start'], **fades)
             lo, hi = max(begin, c['start']), min(end, c['stop'])
             if lo < hi:
@@ -74,7 +72,14 @@ def expand(spans, allow_silent=False):
                     while remaining:
                         offset = pos % c['samples']
                         count = min(remaining, c['samples']-offset)
-                        out.append((raw, offset, offset+count, delay))
+                        piece = raw
+                        if fades:
+                            # Two independent clocks: the raw read position
+                            # wraps, the segment's fade coordinate never does.
+                            # Store immutable anchors for later partitioning.
+                            piece = dict(raw, transition_clip_start=c['start']+pos-c['begin'],
+                                         transition_source_start=offset)
+                        out.append((piece, offset, offset+count, delay))
                         if len(out) > MAX_PIECES:
                             raise ValueError('source repetition piece budget exceeded')
                         pos += count; remaining -= count; delay += count

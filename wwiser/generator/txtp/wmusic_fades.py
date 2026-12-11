@@ -71,9 +71,6 @@ def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=Fal
                         or end < s['x'] or (not outgoing[0] and end != s['x'])):
                     raise ValueError('unsupported source fade window')
                 item.update(t=min(s['t'],end),transition_fade=(start,duration,shape))
-        if (item.get('transition_fade') or item.get('transition_fade_in')) and any(
-                c.get('repeated') for c in s.get('clips',[])):
-            raise ValueError('transition fades across source repetition not validated')
         return item
 
     windows = w.schedule(segments,rules,loop,loop_from,allow_zero_bridge=allow_zero_bridge,

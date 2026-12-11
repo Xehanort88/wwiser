@@ -393,12 +393,21 @@ def txtp(windows, output, loop=False):
                     # Reconstruct this clip on its segment clock before
                     # applying fades, including when it starts inside a fade.
                     clock = s['transition_clip_start']
+                    source_start = s.get('transition_source_start',0)
+                    if 'transition_source_start' in s:
+                        if envelopes or not 0 <= source_start <= begin < end <= s['samples']:
+                            raise ValueError('invalid or automated repeated fade piece')
                     lines.append(base + envelope_commands(envelopes) + gain_mod)
-                    if s['begin']:
-                        lines.append('group = -S1 #r %d' % s['begin'])
+                    # For repeated pieces first remove the raw-media prefix,
+                    # then position the result at its continuous segment time.
+                    # Partitioning may slice begin further but must not change
+                    # these two anchors or the fade shape/phase.
+                    raw_trim = s['begin']+source_start
+                    if raw_trim:
+                        lines.append('group = -S1 #r %d' % raw_trim)
                     if clock:
                         lines.append('group = -S1 #p %d' % clock)
-                    trim = clock+begin
+                    trim = clock+begin-source_start
                     clock = 0
                     mods = [fade_command(f,inc,clock) for f,inc in
                             ((fade_in,True),(transition,False)) if f]

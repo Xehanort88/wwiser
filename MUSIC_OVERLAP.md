@@ -336,3 +336,21 @@ the matching `--bridge-records` registry and an output ending
 invent fade commands, and refuses any selected authored fade rather than
 dropping it. It is mutually exclusive with the fade-offset model. The
 ordinary automatic resolver continues to refuse conflicting payloads.
+
+
+## Continuous transition fades across finite source wraps
+
+Manual transition-fade candidates now combine with the existing finite raw
+source repetition model. Every flattened source piece keeps two independent
+integer-sample anchors: its raw-media start and its position in the segment.
+Trim the raw prefix, pad to the segment clock, apply independent incoming
+and outgoing envelopes, then slice the resulting piece into the output
+window. Partitioning preserves both anchors. Raw wraps cannot restart a
+transition envelope or change the entry-to-exit period. Static clip gain
+and automation on other non-repeating stems remain independent. No change
+to ordinary repeat-only recipes, automatic rule resolution, or the
+explicit fade-offset hypothesis. Automation on the repeated clip itself
+remains rejected: its authored repeat/automation semantics are not yet
+verified. Piece and simultaneous-layer budgets still apply. Independent
+PCM oracles cover signed begin offsets, positive extension, dual fades,
+seams, seek/reset and more than 32 pieces.

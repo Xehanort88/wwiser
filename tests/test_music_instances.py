@@ -46,15 +46,15 @@ class InstanceTests(unittest.TestCase):
         self.assertTrue(all(s['incoming_rule']==1 for s,*_ in steady))
         self.assertNotIn(1,[s['id'] for s,*_ in steady])
 
-    def test_staggered_clip_clock_and_repetition_guard(self):
+    def test_staggered_clip_clock_and_repetition(self):
         s=w.prepare(segment(clip(1,duration=120),clip(2,play=50,duration=60)),
                     {1:media(1,120),2:media(2,60)})
         r=rule(dest_fade=[80,0,4])
         text=w.txtp(f.schedule([s],[r],True,'start'),'out.txtp',True)
         self.assertIn('group = -S1 #p 50\ngroup = -S1 #m0^0.0~1.0=T@-1~10+80~-1',text)
         s=w.prepare(segment(clip(1,duration=100,end=20)),{1:media(1)})
-        with self.assertRaises(ValueError):
-            f.schedule([s],[r],True,'start')
+        text=w.txtp(f.schedule([s],[r],True,'start'),'out.txtp',True)
+        self.assertIn('group = -S1 #p 100\ngroup = -S1 #m0^0.0~1.0=T@-1~10+80~-1',text)
 
     def test_manual_only_and_invalid_boundary(self):
         r=rule(dest_fade=[10,0,4])
