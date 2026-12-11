@@ -96,3 +96,36 @@ them with the configured executable, then compare every sample against an
 independently constructed timeline. They require exact sample count and at
 most one PCM16 quantisation unit difference. No game files are needed.
 Without the variable, the decoder tests are explicitly skipped.
+
+
+## Context hardening
+
+Regenerate overlap metadata with the current version (schema 2); older
+manifests lack renderer completeness checks. Missing or filtered HIRC
+references, non-normal music track selection, empty rendered children, nested
+segment/playlist scopes and explicit matching start/stop rules are rejected
+rather than silently interpreted. A stop rule does not affect a repeating
+audition that never requests a stop. Nonzero explicit listening master gain,
+silence and no-loop overrides are refused; the experimental output uses
+authored unity gain, not legacy auto-volume adjustments. Decoder probes time
+out after 60 seconds. A skipped result lists existing overlap recipes that
+may now be stale, without deleting or overwriting them.
+
+
+## Finite source-wrap and split-timeline candidates
+
+Positive end extensions and negative beginning trims can now be represented
+as explicit raw-media sample windows, provided the bank's declared source
+duration exactly matches the decoded sample count, the clip begins at a
+nonnegative segment position, and there is no automation over the repetition.
+This is a full-file wrap candidate, not proof of Wwise runtime semantics.
+Previously supported non-repeating clips retain their existing commands.
+A window exceeding the 32-layer budget is partitioned at clip boundaries;
+the limit applies to simultaneously active clips, not all sequential clips.
+Loop indices are adjusted to the compiled output. Silent windows in a
+nonempty recipe use TXTP silence with the format of a real entry. Entirely
+silent recipes are still rejected. Limits: 512 clip pieces per window,
+512 output groups, 1024 expanded entries and 256 scheduled instances.
+The automatic filenames label repeat, automation and split-timeline
+candidates separately. All new groupings and wrap semantics need decoder
+and runtime validation; no new PCM results are implied.

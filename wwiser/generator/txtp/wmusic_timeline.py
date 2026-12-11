@@ -62,8 +62,8 @@ def repeating(segments, edge, loop_from=0):
             lo, hi = max(left,o+b), min(right,o+e)
             if lo < hi:
                 spans.append((s,lo-o,hi-o,lo-left))
-        if not spans or len(spans) > MAX_LAYERS:
-            raise ValueError("empty window or layer budget exceeded")
+        if not spans:
+            raise ValueError("empty window")
         if max(hi-lo+pad for _,lo,hi,pad in spans) != right-left:
             raise ValueError("timeline window is not fully covered")
         return spans

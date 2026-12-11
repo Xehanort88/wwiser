@@ -375,7 +375,10 @@ class RN_CAkMusicSegment(RN_CAkHircNode):
 class RN_CAkMusicTrack(RN_CAkHircNode):
 
     def _render_txtp(self, bnode, txtp):
+        if bnode.type != 0:
+            txtp.mark_overlap_issue("state/random/step-dependent music track %s" % bnode.sid)
         if not bnode.subtracks: #empty / no clips
+            txtp.mark_overlap_issue("music track %s has no rendered clips" % bnode.sid)
             return
         config = self._calculate_config(bnode, txtp)
 

@@ -57,6 +57,7 @@ class Txtp(object):
         self._troot = None
         self._current = None
         self._overlap_manifest = None
+        self._overlap_issues = []
 
         # for info
         self._node = None
@@ -68,6 +69,8 @@ class Txtp(object):
         # tree
         self._troot = wtxtp_tree.TxtpNode(None, root_config)
         self._current = self._troot
+        self._overlap_manifest = None
+        self._overlap_issues = []
 
         # for names
         self._node = node
@@ -89,6 +92,10 @@ class Txtp(object):
         self._namer.btransition = btransition
 
 
+    def mark_overlap_issue(self, reason):
+        if getattr(self.txtpcache, 'music_overlap', False) and reason not in self._overlap_issues:
+            self._overlap_issues.append(reason)
+
     # write main .txtp
     # Sometimes there are multiple small variations with the same .txtp tree, in those cases 
     # we don't need to re-render and just create multiple sub-txtp with different settings here.
@@ -98,7 +105,11 @@ class Txtp(object):
         if getattr(self.txtpcache, 'music_overlap', False):
             from . import wmusic_overlap
             try:
-                self._overlap_manifest = wmusic_overlap.capture(self._troot)
+                # The experimental recipe is authored unity gain, not the
+                # legacy printer's optional listening-volume adjustment.
+                if self.txtpcache.volume_master or self.txtpcache.x_silence_all or self.txtpcache.x_noloops:
+                    self.mark_overlap_issue("explicit master gain/silence/no-loop override unsupported")
+                self._overlap_manifest = wmusic_overlap.capture(self._troot, self._overlap_issues)
             except Exception as exc:
                 logging.warning("music overlap metadata unavailable: %s", exc)
                 self._overlap_manifest = None

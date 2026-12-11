@@ -14,8 +14,7 @@ def discover(manifest, ordered_random=False):
     Continuous random groups may be auditioned in authored list order only
     with explicit permission. This is not a simulation of Wwise randomisation.
     """
-    if manifest['schema'] != 1:
-        raise ValueError('unknown manifest schema')
+    overlap.check_manifest(manifest)
     p = manifest['tree']
     while p['playlist'] is None:
         if (p['segment'] is not None or 'clip' in p or p['switch']
@@ -76,6 +75,8 @@ def discover(manifest, ordered_random=False):
 
 class AutoOverlap:
     def __init__(self, media_dir, cli, ordered_random=False, media_map=None):
+        if not media_dir or not cli:
+            raise ValueError('select a local media directory and vgmstream CLI executable')
         self.root = Path(media_dir).resolve()
         self.cli = Path(cli).resolve()
         if not self.root.is_dir() or not self.cli.is_file():
@@ -101,6 +102,8 @@ class AutoOverlap:
             if len(paths) != 1:
                 raise ValueError('missing or ambiguous media ID %s' % mid)
             path = paths[0].resolve()
+            if self.root not in path.parents:
+                raise ValueError('media resolves outside selected directory')
         if path not in self.probes:
             self.probes[path] = overlap.probe(self.cli, path)
         return self.probes[path]
@@ -120,19 +123,32 @@ class AutoOverlap:
             if any('clips' in s for s in prepared):
                 suffix += '-multiclip-candidate'
                 candidate = True
+            if any(c.get('repeated') for s in prepared for c in s.get('clips', [])):
+                suffix += '-repeat-candidate'
+                candidate = True
+            if any(c.get('envelopes') for s in prepared for c in s.get('clips', [s])):
+                suffix += '-automation-candidate'
+                candidate = True
+            chunks, _ = overlap.compile_windows(windows)
+            if len(chunks) != len(windows) or any(not spans for spans,_ in chunks):
+                suffix += '-timeline-candidate'
+                candidate = True
             target = legacy.with_name(legacy.stem + suffix + '.txtp')
             text = overlap.txtp(windows, target, looping)
             # Never overwrite an existing listening recipe, including user edits.
             if target.exists():
                 if target.read_text(encoding='utf-8') == text:
-                    return dict(status='unchanged', output=target.name)
+                    return dict(status='unchanged', output=target.name, playlist=pid,
+                                segments=ids, loop_from=loop_from, candidate=candidate)
                 raise ValueError('existing overlap recipe differs; move it before regenerating')
             with target.open('x', encoding='utf-8') as f:
                 f.write(text)
             return dict(status='generated', output=target.name, playlist=pid,
                         segments=ids, loop_from=loop_from, candidate=candidate)
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
-            return dict(status='skipped', reason=str(exc))
+            existing = sorted(p.name for p in legacy.parent.iterdir()
+                              if p.name.startswith(legacy.stem + '.overlap') and p.suffix == '.txtp') if legacy.parent.is_dir() else []
+            return dict(status='skipped', reason=str(exc), existing_recipes=existing)
 
     def write(self, legacy, manifest):
         result = self.generate(legacy, manifest)

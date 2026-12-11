@@ -1,4 +1,6 @@
-"""Clip coordinates inside a scheduled segment; no runtime selection or repetition."""
+"""Clip coordinates inside a scheduled segment; finite source-wrap candidates."""
+
+MAX_PIECES = 512
 
 
 def prepare(segment, media, frames):
@@ -16,25 +18,30 @@ def prepare(segment, media, frames):
     for c in clips:
         m = media[c['media']]
         source_start = frames(c['begin'], rate)
-        source_end = min(m['samples'], frames(c['duration'] + c['end'], rate))
+        declared_end = frames(c['duration'] + c['end'], rate)
         start = frames(c['play'] + c['begin'], rate)
-        if (source_start < 0 or frames(c['end'], rate) > 0 or start < 0
-                or abs(frames(c['duration'], rate) - m['samples']) > 1
-                or not 0 <= source_start < source_end):
+        samples = m['samples']
+        repeated = source_start < 0 or frames(c['end'], rate) > 0
+        source_end = declared_end if repeated else min(samples, declared_end)
+        mismatch = abs(frames(c['duration'], rate) - samples)
+        if (samples <= 0 or start < 0 or mismatch > (0 if repeated else 1)
+                or source_start >= source_end):
             raise ValueError('unsupported clip trim, duration or repetition')
         env = c.get('envelopes', [])
         if c.get('automation') and 'envelopes' not in c:
             raise ValueError('missing automation data')
+        if repeated and c.get('automation'):
+            raise ValueError('automation across source repetitions not validated')
         if env and source_start:
             raise ValueError('automated source begin trim not validated')
         stop = start + source_end - source_start
         prepared.append(dict(start=start, stop=stop, begin=source_start,
-                             envelopes=env, **m))
+                             repeated=repeated, envelopes=env, **m))
     return dict(id=segment['id'], t=t, e=e, x=x, rate=rate,
                 channels=channels, clips=prepared)
 
 
-def expand(spans):
+def expand(spans, allow_silent=False):
     """Intersect each authored clip with the scheduled segment window.
 
     Return flattened audible source spans and trailing silence in samples.
@@ -49,8 +56,47 @@ def expand(spans):
         for c in s['clips']:
             lo, hi = max(begin, c['start']), min(end, c['stop'])
             if lo < hi:
-                out.append((c, lo-c['start'], hi-c['start'], pad+lo-begin))
-    if not out:
+                if not c.get('repeated'):
+                    out.append((c, lo-c['start'], hi-c['start'], pad+lo-begin))
+                else:
+                    # Source coordinates may be negative or beyond the decoded
+                    # file. Split at exact raw source boundaries; never ask the
+                    # decoder to repeat an embedded loop instead of the file.
+                    pos = c['begin'] + lo-c['start']
+                    remaining = hi-lo
+                    delay = pad+lo-begin
+                    raw = dict(c, begin=0)
+                    while remaining:
+                        offset = pos % c['samples']
+                        count = min(remaining, c['samples']-offset)
+                        out.append((raw, offset, offset+count, delay))
+                        if len(out) > MAX_PIECES:
+                            raise ValueError('source repetition piece budget exceeded')
+                        pos += count; remaining -= count; delay += count
+        if len(out) > MAX_PIECES:
+            raise ValueError('expanded clip piece budget exceeded')
+    if not out and not allow_silent:
         raise ValueError('completely silent scheduled window unsupported')
-    trailing = length - max(end-begin+pad for _,begin,end,pad in out)
+    trailing = length - max((end-begin+pad for _,begin,end,pad in out), default=0)
     return out, trailing
+
+
+def partition(spans, length, max_layers):
+    """Bound simultaneous layers, not total sequential source instances."""
+    if len(spans) <= max_layers:
+        return [(spans, length - max((hi-lo+pad for _,lo,hi,pad in spans), default=0))]
+    points = {0, length}
+    for _, lo, hi, pad in spans:
+        points.update((pad, pad+hi-lo))
+    points = sorted(points)
+    chunks = []
+    for left, right in zip(points, points[1:]):
+        active = []
+        for s, lo, hi, pad in spans:
+            a, b = max(left,pad), min(right,pad+hi-lo)
+            if a < b:
+                active.append((s,lo+a-pad,lo+b-pad,a-left))
+        if len(active) > max_layers:
+            raise ValueError('simultaneous clip layer budget exceeded')
+        chunks.append((active, right-left if not active else 0))
+    return chunks

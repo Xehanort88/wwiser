@@ -57,7 +57,8 @@ class ClipTests(unittest.TestCase):
         self.assertIn('#m0^1.0~0.0=T@-1~0.05+0.05~-1\ngroup = -S1 #r 20\ngroup = -S1 #p 5',text)
 
     def test_reject_repetition_and_mixed_media(self):
-        for bad in (clip(2,begin=-1), clip(2,end=1), clip(2,play=-1), clip(2,duration=95)):
+        for bad in (clip(2,begin=-1), clip(2,end=1,automation=True,envelopes=[]),
+                    clip(2,play=-1), clip(2,duration=95)):
             with self.assertRaises(ValueError):
                 w.prepare(segment(clip(1),bad),{1:media(1),2:media(2)})
         with self.assertRaises(ValueError):
