@@ -25,11 +25,11 @@ to the media directory. Put output and media on the same drive.
 The scheduler supports explicitly chosen finite sequences and single-segment
 loops and repeating multi-segment sequences with optional one-shot prefix,
 a unique direct playlist rule, exit-to-entry sync, zero transition fades,
-stereo sources of equal decoded sample rate, and one or more supported parallel clips per segment with no source repetition. Supported volume/fade automation uses
+stereo sources of equal decoded sample rate, and one or more supported parallel clips per segment. Finite source wrapping is available as a separately labelled candidate. Supported volume/fade automation uses
 existing wwiser envelope conversion, with window trims at group level. It
 requires a zero source begin trim and newly exported manifests containing the
 envelopes. Non-volume automation remains unsupported. Timeline budgets are
-256 instances and 32 layers per periodic window; larger cases are refused.
+256 scheduled instances and 32 simultaneous layers; oversized windows are partitioned when safe.
 No new PCM decoder validation is implied for these extensions. It does not reproduce random choices or
 infer cross-playlist/switch transitions, ancestor-rule precedence, start/stop
 behavior, bridges, marker filters, jump targets, or inherited state behavior.
@@ -74,11 +74,11 @@ The GUI and bank-to-audio integration still require local validation.
 The same automatic GUI option can now schedule parallel clips with independent
 source trims and staggered positions, including multiple active clips across
 loop seams. Segment-local coordinates are converted to media-local coordinates
-before padding/mixing. Trailing silence is preserved; entirely silent windows
-are rejected. Sequential/step/random track selection, positive end repetition,
-negative begin repetition, unsupported automation, incompatible rates/channels
-and nonzero begin trim with automation remain unsupported. The expanded layer
-budget is 32 per output window.
+before padding/mixing. Trailing silence and silent windows in nonempty recipes
+are preserved. Sequential/step/random track selection, unsupported automation,
+incompatible rates/channels and nonzero begin trim with automation remain
+unsupported. See finite source-wrap candidates below for repeat restrictions.
+The expanded layer budget is 32 simultaneously active layers.
 
 Automatic multi-clip recipes are explicitly named
 `.overlap-multiclip-candidate.txtp` (or
@@ -129,3 +129,18 @@ silent recipes are still rejected. Limits: 512 clip pieces per window,
 The automatic filenames label repeat, automation and split-timeline
 candidates separately. All new groupings and wrap semantics need decoder
 and runtime validation; no new PCM results are implied.
+
+
+## Wrapped bank preparation
+
+For a bank with an outer container header (rather than BKHD at byte zero),
+use **Prepare wrapped bank copy...** under the experimental GUI options,
+choose a source and a new output name, then load the new bank normally.
+The helper accepts only a unique complete supported modern Wwise chunk chain
+within the first 4096 bytes and ending at EOF. It is deliberately not a
+general container extractor, does not interpret arbitrary wrapper fields,
+and never rewrites or overwrites a bank. The default parser is unchanged.
+
+CLI alternative from the source checkout:
+
+    python -m wwiser.tools.wbank_unwrap INPUT.bnk OUTPUT.unwrapped.bnk

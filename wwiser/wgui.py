@@ -381,6 +381,8 @@ class Gui(object):
             box[1].grid(row=row, column=1, sticky=tk.W)
             self._btn(frame, "Browse...", lambda f=field, d=directory:
                       self._browse_overlap(f, d)).grid(row=row, column=2, sticky=tk.W)
+        self._btn(frame, "Prepare wrapped bank copy...", self._prepare_wrapped_bank).grid(
+            row=5, column=0, columnspan=3, sticky=tk.W)
 
         frame = ttk.Labelframe(cframe, text='State')
         frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, **self.style.pads_labeltext)
@@ -629,6 +631,25 @@ class Gui(object):
         self.root.mainloop()
 
     #--------------------------------------------------------------------------
+
+    def _prepare_wrapped_bank(self):
+        from .tools import wbank_unwrap
+        source = filedialog.askopenfilename(parent=self.root,
+                                            filetypes=(("Wwise bank files", "*.bnk"), ("All files", "*.*")))
+        if not source:
+            return
+        name, _ = os.path.splitext(os.path.basename(source))
+        destination = filedialog.asksaveasfilename(parent=self.root,
+            initialdir=os.path.dirname(source), initialfile=name + ".unwrapped.bnk",
+            defaultextension=".bnk", filetypes=(("Wwise bank files", "*.bnk"),))
+        if not destination:
+            return
+        try:
+            offset = wbank_unwrap.unwrap(source, destination)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror("Wrapped bank", str(exc), parent=self.root)
+            return
+        messagebox.showinfo("Wrapped bank", "Copied validated payload at byte %d. Load the new copy with Load banks. The original is unchanged." % offset, parent=self.root)
 
     def _load_banks_files(self):
         self._load_dir = False
