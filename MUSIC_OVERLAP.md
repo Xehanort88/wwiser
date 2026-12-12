@@ -589,5 +589,79 @@ This expansion stops after one hop and never inserts audio into the tree.
 [Audiokinetic's project guide](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=156)
 describes time-setting inheritance. The captured fields alone do not
 establish the beat origin, request look-ahead, serialized rule priority
-or fade alignment. No automatic or manual playback path consumes the new
-scope to schedule NextBeat or append an external ending.
+or fade alignment. Automatic playback never uses the scope to schedule
+NextBeat or append an external ending.
+
+## Manual NextBeat switch experiment
+
+Use this separate command from a checkout to investigate one explicitly
+selected switch row. It reads an unwrapped version 134 or 135 bank once
+and captures both isolated playlists in a temporary directory. Existing
+manifests, listening recipes and automatic generation stay untouched.
+With no `--output`, it prints a timing report only.
+
+For example, with synthetic IDs and a 48 kHz source, this requests a switch
+19,000 frames after the source entry and assumes 200 more frames of
+preparation. Replace the IDs, filenames, timing and paths for your bank.
+
+    python -m wwiser.generator.txtp.wmusic_nextbeat music.bnk --switch 100 --rule-index 1 --source-item 602 --request-frame 19000 --ready-delay-frames 200 --clock entry-bpm --fade-offset-model end --media-dir WEM --cli /path/to/vgmstream-cli
+
+To audition, append `--output test-nextbeat-candidate.txtp`. Each run needs
+a new filename with that suffix. Open the resulting finite TXTP with
+vgmstream. The existing optional `--media-map` also works here.
+
+### Identifying a candidate
+
+Use the `music_scope.objects` section of a fresh playlist manifest.
+
+1. Identify the enclosing switch by bank and ID. Pick a zero-based
+   `pRules` index with one named source playlist and one different named
+   destination playlist. The `matching_rules` report lists other matching
+   rows too. Choosing a row explicitly makes no claim about priority.
+2. Check the destination jump at the same index. Only a SpecificItem
+   targeting the root with a single fixed leaf is supported.
+3. Under the source playlist's `playlist.pPlayList`, follow the first child
+   to its playable leaf. Supply its **playlistItemID** as `--source-item`.
+   The experiment covers the first occurrence only. A repeating leaf
+   cannot switch once the next pre-entry may have started.
+
+Supported paths use one top-level best-match switch argument, unambiguous
+keys and two simple stereo clips at the same rate. The source uses NextBeat
+and a single complete outgoing fade. The ending starts at its entry at
+frame zero and plays through its exit. Unsupported cases include bridges,
+action delays, conditional layers, varying loops, cue filters, explicit
+playlist boundaries, non-neutral switch starts, matching switch stops,
+track automation, RTPCs, state groups, stingers and effects. The result
+uses the isolated clips' gains. Event logic and the game bus mix are
+outside this experiment.
+
+### Clocks and evidence
+
+[Audiokinetic's SDK callback definitions](https://github.com/audiokinetic/WwiseIncludes/blob/be96b3af20bf27647f458bac10d973a63cd75e02/SDK/include/AK/SoundEngine/Common/AkCallback.h#L193-L210)
+measure segment position relative to the entry cue, distinguish remaining
+look-ahead and give the relation between tempo and beat duration.
+[The authoring example](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=170)
+distinguishes beat, bar and grid sync. These references motivate a
+testable entry-relative model. They cannot establish a particular game's
+sample rounding, timing of switch requests or choice between bank rows.
+
+* Both clocks use the source segment's inherited meter. `entry-bpm` takes
+  60 / tempo seconds per beat. `entry-quarter` tests the alternative that
+  tempo counts quarters and the denominator defines the beat unit, scaling
+  the period by 4 / denominator. The two models coincide in 4/4. Neither
+  uses the grid offset or period as the beat clock.
+* `request_frame`, `ready_frame` and `beat_frame` count samples from entry.
+  The readiness delay is an explicit assumption. The track look-ahead is
+  informational and is never added a second time. The experiment chooses
+  the first beat strictly after readiness, rounding each rational beat
+  position once to the nearest frame (ties to even).
+* `entry_frame`, `sync_frame`, `fade_start` and exclusive `fade_end` count
+  from the start of the recipe, including the source pre-entry.
+  `end` places the fade end at sync plus the signed offset. `start` places
+  the beginning there. The fade must fit in the source and start at or
+  after sync. The curve uses the experimental interpolation model.
+* Compare requests on either side of a beat boundary. To distinguish
+  models in a controlled playback trace, record the requested row's
+  source and destination keys, segment position at request, remaining
+  look-ahead, beat callbacks and the destination entry. PCM tests verify
+  rendering against the chosen schedule, independently of runtime timing.

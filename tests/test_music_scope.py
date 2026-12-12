@@ -51,11 +51,11 @@ def row(src=(-1,), dst=(-1,), jump=0, kind=0, sync=7, bridge=None, fade=(50, 8, 
     return raw
 
 
-def switch(sid=100, parent=0, children=(200, 201), rules=None, **meter):
+def switch(sid=100, parent=0, children=(200, 201), rules=None, probability=75, **meter):
     if rules is None:
         rules = (row(sync=3), row((200,), (201,), 701, 1, 3))
     # A two-level serialized decision tree, one argument and two leaf keys.
-    tree = pack('IHHHH', 0, 1, 2, 50, 100) + pack('IIHHIIHH', 7, 200, 9, 100, 8, 201, 11, 75)
+    tree = pack('IHHHH', 0, 1, 2, 50, 100) + pack('IIHHIIHH', 7, 200, 9, 100, 8, 201, 11, probability)
     return hirc(12, sid, music(parent, children, **meter) + pack('I', len(rules))
                 + b''.join(rules) + pack('BIIBIB', 1, 1, 88, 0, len(tree), 0) + tree)
 
@@ -73,15 +73,15 @@ def playlist(sid=201, parent=100, children=(301,), root=None, count=2, **meter):
                 + pack('I', count) + root)
 
 
-def segment(sid=301, parent=201, tracks=(), **meter):
+def segment(sid=301, parent=201, tracks=(), duration=120., entry=10., exit_ms=100., **meter):
     return hirc(10, sid, music(parent, tracks, **meter)
-                + pack('dIIdIIdI', 120., 2, 0, 10., 0, 1, 100., 0))
+                + pack('dIIdIIdI', duration, 2, 0, entry, 0, 1, exit_ms, 0))
 
 
-def track(sid, parent, media, version=134):
+def track(sid, parent, media, version=134, duration=120., lookahead=0):
     return hirc(11, sid, pack('BIIBIIB', 0, 1, 0x40001, 2, media, 0, 0)
-                + pack('IIIIddddII', 1, 0, media, 0, 0., 0., 0., 120., 1, 0)
-                + base(parent, version) + pack('Bi', 0, 0))
+                + pack('IIIIddddII', 1, 0, media, 0, 0., 0., 0., duration, 1, 0)
+                + base(parent, version) + pack('Bi', 0, lookahead))
 
 
 def fixture(version):
