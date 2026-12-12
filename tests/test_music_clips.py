@@ -26,6 +26,40 @@ def segment(*clips, **kw):
 
 
 class ClipTests(unittest.TestCase):
+    def test_silenced_clip_of_another_rate_is_timing_only(self):
+        # 1 and 3 audible at 1000 Hz; 2 silenced at 500 Hz (half the samples).
+        segs = [segment(clip(1), id=1), segment(clip(2, silent=True), id=2),
+                segment(clip(3), id=3)]
+        info = {1: media(1), 2: media(2, samples=50, rate=500), 3: media(3)}
+        retimed, changed = w.retime_silent(segs, info)
+        self.assertEqual(changed, [(2, 500, 2)])
+        self.assertEqual((retimed[2]['rate'], retimed[2]['samples'], retimed[2]['timing_only']),
+                         (1000, 100, True))
+        self.assertEqual(info[2]['rate'], 500)
+        prepared = [w.prepare(s, retimed) for s in segs]
+        self.assertEqual([(p['t'], p['e'], p['x']) for p in prepared], [(120, 10, 100)] * 3)
+        spans, trailing = c.expand([(prepared[1], 10, 100, 0)], allow_silent=True)
+        self.assertEqual((spans, trailing), ([], 90))
+        windows = w.schedule(prepared, [rule()])
+        text = w.txtp(windows, 'out.txtp')
+        self.assertNotIn('2.wem', text)
+        self.assertEqual(text.count('1.wem') + text.count('3.wem'), 2)
+        # Entirely silenced: the first clip's format is the clock.
+        quiet = [segment(clip(2, silent=True), id=2), segment(clip(1, silent=True), id=1)]
+        retimed, changed = w.retime_silent(quiet, info)
+        self.assertEqual((changed, retimed[1]['rate'], retimed[1]['samples']), ([(1, 1000, 2)], 500, 50))
+        # Audible clips of different formats are still refused.
+        segs[1]['clips'][0]['silent'] = False
+        self.assertIs(w.retime_silent(segs, info)[0], info)
+        with self.assertRaises(ValueError):
+            w.schedule([w.prepare(s, info) for s in segs], [rule()])
+        # A silenced clip in a layer with an audible one of the same rate
+        # keeps the audible one only.
+        seg = segment(clip(1), clip(2, silent=True))
+        retimed, changed = w.retime_silent([seg], info)
+        spans, _ = c.expand([(w.prepare(seg, retimed), 0, 120, 0)])
+        self.assertEqual([x['path'] for x, *_ in spans], ['1.wem'])
+
     def test_stagger_and_trim(self):
         s = w.prepare(segment(clip(1), clip(2, play=50, begin=10, end=-20)),
                       {1: media(1), 2: media(2)})

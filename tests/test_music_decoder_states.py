@@ -139,6 +139,29 @@ class StatePCMTests(unittest.TestCase):
         self.assertGreaterEqual(len(actual), 144)
         self.assertEqual(actual, expected)
 
+    def test_silenced_segment_of_another_rate_keeps_timing(self):
+        # vgmstream plays a 44.1 kHz entry sample for sample at 48 kHz.
+        # A silenced 44.1 kHz segment between two 48 kHz ones is scheduled
+        # on the 48 kHz clock and written as silence, so the third segment
+        # still starts exactly at 48 + 48 = 96.
+        slow = self.root/'3.wav'
+        with wave.open(str(slow), 'wb') as f:
+            f.setparams((2, 2, 44100, 0, 'NONE', 'not compressed'))
+            f.writeframes(b''.join(struct.pack('<hh', 5000, 5000) for _ in range(88)))
+        info = dict(self.info)
+        info[3] = w.probe(CLI, slow)
+        self.assertEqual((info[3]['rate'], info[3]['samples']), (44100, 88))
+        segs = [segment(clip(1, duration=2), id=1, duration=2, entry=.5, exit=1.5),
+                segment(clip(3, duration=2, silent=True), id=3, duration=2, entry=.5, exit=1.5),
+                segment(clip(2, duration=2), id=2, duration=2, entry=.5, exit=1.5)]
+        retimed, changed = w.retime_silent(segs, info)
+        self.assertEqual(changed, [(3, 44100, 2)])
+        windows = w.schedule([w.prepare(s, retimed) for s in segs], [rule()])
+        actual, text = self.render(windows, 'rates')
+        self.assertNotIn('3.wav', text)
+        expected = [self.raw[p] if p < 96 else self.other[p-96] for p in range(192)]
+        self.assertEqual(actual, expected)
+
 
 if __name__ == '__main__':
     unittest.main()

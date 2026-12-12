@@ -210,7 +210,7 @@ class AutoOverlap:
             if any(r.get('bridge') for r in rules):
                 segments,rules,expanded_loop,bridged = bridges.plan(
                     segments,rules,looping,expanded_loop,self.bridge_records)
-            media = self.resolve_media(segments)
+            media, retimed = overlap.retime_silent(segments, self.resolve_media(segments))
             prepared = [bridges.prepare(s, media) for s in segments]
             windows = overlap.schedule(prepared, rules, looping, expanded_loop,
                                        allow_zero_bridge=bridged)
@@ -250,8 +250,16 @@ class AutoOverlap:
             if len(chunks) != len(windows) or any(not spans for spans,_ in chunks):
                 suffix += '-timeline-candidate'
                 candidate = True
+            if retimed:
+                suffix += '-rate-candidate'
+                candidate = True
             target = output.sidecar(legacy, suffix + '.txtp')
             text = overlap.txtp(windows, target, looping)
+            if retimed:
+                # vgmstream cannot resample; these silenced clips are timing.
+                text = ''.join('# silenced %s media %s (%d Hz, %d ch) written as silence: '
+                               'vgmstream cannot resample it\n' % ('clip', mid, r, ch)
+                               for mid, r, ch in sorted(set(retimed))) + text
             # Never overwrite an existing listening recipe, including user edits.
             if target.exists():
                 if target.read_text(encoding='utf-8') == text:

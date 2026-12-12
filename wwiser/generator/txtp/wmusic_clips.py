@@ -78,10 +78,14 @@ def expand(spans, allow_silent=False):
     out = []
     for s, begin, end, pad in spans:
         if 'clips' not in s:
-            out.append((s, begin, end, pad))
+            if not s.get('timing_only'):
+                out.append((s, begin, end, pad))
             continue
         fades = {k:s[k] for k in ('transition_fade','transition_fade_in') if k in s}
         for c in s['clips']:
+            if c.get('timing_only'):
+                # Silenced clip of another sample rate: timing only.
+                continue
             if fades:
                 c = dict(c, transition_clip_start=c['start'], **fades)
             lo, hi = max(begin, c['start']), min(end, c['stop'])

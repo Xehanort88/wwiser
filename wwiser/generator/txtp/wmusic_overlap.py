@@ -333,6 +333,37 @@ def segment_clips(segment):
     return segment['clips'] if 'clips' in segment else [segment['clip']]
 
 
+def retime_silent(segments, media):
+    """Schedule silenced clips of another format on the audible format.
+
+    vgmstream does not resample: a joined or layered entry of another rate
+    is played sample for sample at the output rate. A clip silenced in the
+    default game state only contributes its timing, so it is scheduled on
+    the audible clips' clock and written as silence (never decoded).
+    """
+    clips = [c for s in segments for c in segment_clips(s)]
+    audible = {media_key(c) for c in clips if not c.get('silent')}
+    # Entirely silenced (as in the legacy recipe): the first clip's format
+    # is the clock and stays a "?" line; the others are timing only.
+    reference = audible or {media_key(clips[0])} if clips else set()
+    formats = {(media[k]['rate'], media[k]['channels']) for k in reference}
+    if len(formats) != 1:
+        return media, []
+    rate, channels = next(iter(formats))
+    out, retimed = dict(media), []
+    for c in clips:
+        k = media_key(c)
+        m = media[k]
+        if k in reference or (m['rate'], m['channels']) == (rate, channels) or m.get('timing_only'):
+            continue
+        if m['rate'] <= 0 or m['samples'] <= 0:
+            raise ValueError("invalid media metadata")
+        out[k] = dict(m, rate=rate, channels=channels, timing_only=True, source_rate=m['rate'],
+                      samples=round(m['samples'] * rate / m['rate']))
+        retimed.append((c['media'], m['rate'], m['channels']))
+    return out, retimed
+
+
 def prepare(segment, media):
     """Retain exact simple-source output, otherwise prepare clip windows."""
     if 'clips' not in segment:

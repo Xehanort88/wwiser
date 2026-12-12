@@ -73,6 +73,16 @@ order when the group loops forever, so recipes where a step group chose
 among several children are labelled `-step-candidate`. A playlist item
 without a segment (ID 0) plays nothing.
 
+vgmstream does not resample: an entry of another sample rate is joined or
+layered sample for sample at the output rate (faster and higher). A clip
+silenced in the default game state only contributes timing, so when its
+media has another rate or channel count it is scheduled on the audible
+clips' clock and written as silence, never decoded; the recipe is labelled
+`-rate-candidate` and lists those clips in a leading comment. An entirely
+silenced arrangement uses the first clip's format as the clock. Audible
+clips of different formats are still refused ("mixed sample rates or
+channel counts").
+
 Switch music tracks follow the TXTP's game-sync path like switch containers;
 a track whose game sync is unset or unknown in that path is skipped
 ("unresolved switch music track"). Random and sequence-step music tracks
