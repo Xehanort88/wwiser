@@ -452,3 +452,57 @@ Synthetic version 134 and 135 rule bytes exercise signed fields and both
 row orders in [the parser tests](tests/test_music_curves.py). A controlled
 authoring project, its corresponding bank and measured runtime transition
 would distinguish these hypotheses.
+
+## Automation on a repeating source clip
+
+This section updates the earlier restriction on clip automation across raw
+wraps. Regenerate the overlap metadata with the current build. The usual
+automatic overlap option can now produce a separate recipe containing
+`-repeat-candidate-automation-candidate` for eligible clips. Manual playlists
+and bridge candidates use the same implementation. Existing recipes,
+including user edits, remain protected.
+
+[The Music Segment Editor](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=155)
+shows repetitions inside one extended clip. The bank attaches a graph to a
+clip index. Observed fade-outs on repeated sources end at the length of
+the extended clip. Fade-ins can start at time zero on clips with nonzero
+source trim or delayed placement. These observations support the clip-relative
+clock used by [the original simplifier](wwiser/generator/txtp/wtxtp_simplifier.py).
+Exact runtime interpolation and the handling of unobserved graph types
+remain unverified.
+
+Three coordinates matter for a sample at segment time S. For clip start A
+(play position plus begin trim), signed source trim B and media length N,
+
+- Clip automation uses elapsed time S − A. A new clip occurrence starts
+  the graph again.
+- Raw audio reads (B + S − A) modulo N. A raw wrap leaves the graph running.
+- Transition fades stay on the segment clock S, even on a staggered stem
+  or when a bridge's pre-entry region is disabled.
+
+Each piece retains its original raw position and elapsed clip time across
+window cuts. The compiler removes the raw prefix, pads to clip time, applies
+each graph in its own mixer group, then adds any segment offset needed for
+transition fades. The final trim selects the audible slice. The explicit
+`#i` on the new mixer groups selects the configured playback position in
+[the pinned decoder](https://github.com/Xehanort88/vgmstream/blob/cd98dc3337de202a7bf641a3e6e718546f1ecb99/src/base/mixing.c).
+This avoids a short child holding its initial gain in a longer layer.
+Envelope boundaries are converted from absolute times to integer samples
+before calculating durations. Existing clip shape mappings stay in use.
+
+Fresh schema-2 captures add `repeat_tracks` to supported repeated clips.
+These records retain the graph type, original time bounds and number of
+active envelope intervals after unity holds are omitted. The new path
+requires the modern automation types (bank version 112 or later), exact
+raw duration and at most one graph each for volume, fade-in and fade-out.
+Graphs start at clip zero. Volume and fade-out must reach the full trimmed
+clip length within one frame of rounding. Fade-in can finish earlier.
+Missing boundaries, ambiguous graphs, unsupported filters, invalid times,
+unresolved runtime rules and unverified source lengths still cause a skip.
+Regenerate any bridge registry together with its playlist manifests.
+
+[PCM regressions](tests/test_music_decoder_repeat_automation.py) compare
+both stereo channels, sample counts, reset, seeks and three additional
+decoder buffer sizes. Cases cover signed trims, a volume vertex between
+wraps, nested automation and transitions, a partitioned forty-piece
+clip with a staggered stem and a zero-core bridge.

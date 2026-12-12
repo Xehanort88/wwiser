@@ -1,5 +1,7 @@
 """Clip coordinates inside a scheduled segment; finite source-wrap candidates."""
 
+from . import wmusic_automation
+
 MAX_PIECES = 512
 
 
@@ -30,13 +32,14 @@ def prepare(segment, media, frames, media_key=lambda c: c['media']):
         env = c.get('envelopes', [])
         if c.get('automation') and 'envelopes' not in c:
             raise ValueError('missing automation data')
-        if repeated and c.get('automation'):
-            raise ValueError('automation across source repetitions not validated')
-        if env and source_start:
+        length = source_end - source_start
+        item = dict(start=start, stop=start+length, begin=source_start,
+                    repeated=repeated, envelopes=env, gain_db=c.get('gain_db', 0), **m)
+        if repeated and (c.get('automation') or env):
+            item['clip_groups'] = wmusic_automation.prepare(c, length, rate, frames)
+        elif env and source_start:
             raise ValueError('automated source begin trim not validated')
-        stop = start + source_end - source_start
-        prepared.append(dict(start=start, stop=stop, begin=source_start,
-                             repeated=repeated, envelopes=env, gain_db=c.get('gain_db', 0), **m))
+        prepared.append(item)
     return dict(id=segment['id'], t=t, e=e, x=x, rate=rate,
                 channels=channels, clips=prepared)
 
@@ -73,12 +76,16 @@ def expand(spans, allow_silent=False):
                         offset = pos % c['samples']
                         count = min(remaining, c['samples']-offset)
                         piece = raw
-                        if fades:
+                        if fades or c.get('clip_groups'):
                             # Two independent clocks: the raw read position
                             # wraps, the segment's fade coordinate never does.
                             # Store immutable anchors for later partitioning.
                             piece = dict(raw, transition_clip_start=c['start']+pos-c['begin'],
                                          transition_source_start=offset)
+                            if c.get('clip_groups'):
+                                # Elapsed time from the trimmed clip's first
+                                # sample. Partitioning cannot move this anchor.
+                                piece['clip_elapsed'] = pos - c['begin']
                         out.append((piece, offset, offset+count, delay))
                         if len(out) > MAX_PIECES:
                             raise ValueError('source repetition piece budget exceeded')

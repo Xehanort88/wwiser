@@ -55,6 +55,7 @@ def edge(rules, src, dst):
 def capture(root, issues=(), include_segment=False):
     """Snapshot authored tree before simplification. Never mutate it."""
     from ..render.bnode_rules import rule_data
+    from . import wmusic_automation
     def node(n):
         c = n.config
         d = dict(type=n.type, bank=c.bank_id, segment=c.segment_id,
@@ -88,6 +89,10 @@ def capture(root, issues=(), include_segment=False):
                     d['clip']['envelopes'] = [dict(vol1=e.vol1, vol2=e.vol2,
                         shape=e.shape, time1=e.time1, time2=e.time2)
                         for e in n.envelopelist.items()] if n.envelopelist else []
+                    if s.clip and (s.fbt < 0 or s.fet > 0):
+                        tracks = wmusic_automation.capture(s)
+                        if tracks:
+                            d['clip']['repeat_tracks'] = tracks
         d['children'] = [node(ch) for ch in n.children]
         return d
     def contains(n):
@@ -324,10 +329,11 @@ def schedule(segments, rules, loop=False, loop_from=0, allow_zero_bridge=False,
     return [[(s,b,e,p+delay) for s,b,e,p in spans]] if delay else [spans]
 
 
-def envelope_commands(envelopes):
+def envelope_commands(envelopes, *, samples=False):
     def decimal(v):
         text = str(float(v))
         return format(v, '.10f') if 'e' in text.lower() else text
+    time = str if samples else decimal
     mods = []
     for e in envelopes:
         vals = [e[k] for k in ('vol1', 'vol2', 'time1', 'time2')]
@@ -335,7 +341,7 @@ def envelope_commands(envelopes):
             raise ValueError("unsupported envelope values")
         a,b,start,length = vals
         mods.append(" #m0^%s~%s=%s@-1~%s+%s~-1" %
-                    (decimal(a), decimal(b), e['shape'], decimal(start), decimal(length)))
+                    (decimal(a), decimal(b), e['shape'], time(start), time(length)))
     result = ''.join(mods)
     if len(result) > 1000:
         raise ValueError("automation command budget exceeded")
@@ -378,7 +384,8 @@ def txtp(windows, output, loop=False):
             gain_mod = ' #v %sdB' % format(gain, '.12f').rstrip('0').rstrip('.') if gain else ''
             transition = s.get('transition_fade')
             fade_in = s.get('transition_fade_in')
-            if transition or fade_in:
+            groups = s.get('clip_groups')
+            if transition or fade_in or groups:
                 # Each transition envelope gets an independent mixer stage.
                 # The decoder otherwise coalesces full-range adjacent fades.
                 if envelopes and s['begin']:
@@ -390,9 +397,9 @@ def txtp(windows, output, loop=False):
                     clock = s['transition_clip_start']
                     source_start = s.get('transition_source_start',0)
                     if 'transition_source_start' in s:
-                        if envelopes or not 0 <= source_start <= begin < end <= s['samples']:
-                            raise ValueError('invalid or automated repeated fade piece')
-                    lines.append(base + envelope_commands(envelopes) + gain_mod)
+                        if (envelopes and not groups) or not 0 <= source_start <= begin < end <= s['samples']:
+                            raise ValueError('invalid repeated fade piece')
+                    lines.append(base + ('' if groups else envelope_commands(envelopes)) + gain_mod)
                     # For repeated pieces first remove the raw-media prefix,
                     # then position the result at its continuous segment time.
                     # Partitioning may slice begin further but must not change
@@ -400,9 +407,24 @@ def txtp(windows, output, loop=False):
                     raw_trim = s['begin']+source_start
                     if raw_trim:
                         lines.append('group = -S1 #r %d' % raw_trim)
+                    elapsed = 0
+                    if groups:
+                        # Restore clip time before independent graph stages.
+                        # Then advance to segment time for transition fades.
+                        elapsed = s['clip_elapsed']
+                        if not 0 <= elapsed <= clock or clock - elapsed != s['start']:
+                            raise ValueError('invalid repeated automation anchor')
+                        if elapsed:
+                            lines.append('group = -S1 #p %d' % elapsed)
+                        # #i enables the configured playback clock. A short
+                        # child in a longer layer can otherwise report a
+                        # negative mixer position on its final decode buffer.
+                        for group in groups:
+                            lines.append('group = -S1 #i' + envelope_commands(group, samples=True))
+                        clock = s['start'] if transition or fade_in else 0
                     if clock:
                         lines.append('group = -S1 #p %d' % clock)
-                    trim = clock+begin-source_start
+                    trim = elapsed + clock + begin - source_start
                     clock = 0
                     mods = [wmusic_curves.command(f,inc,clock) for f,inc in
                             ((fade_in,True),(transition,False)) if f]
@@ -416,7 +438,7 @@ def txtp(windows, output, loop=False):
                         # Preserve the exact old single-fade recipe form.
                         lines.append(base + mods.pop(0))
                 for mod in mods:
-                    lines.append('group = -S1' + mod)
+                    lines.append(('group = -S1 #i' if groups else 'group = -S1') + mod)
                 if trim:
                     lines.append('group = -S1 #r %d' % trim)
                 if pad:
