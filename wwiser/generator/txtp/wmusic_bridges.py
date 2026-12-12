@@ -1,7 +1,9 @@
 """Bank-qualified transition bridge candidate planning.
 
-Automatic callers retain conservative zero-fade planning. Explicit manual
-fade candidates may use the stated offset and last-match hypotheses.
+Automatic callers plan zero-fade bridges first; only when a selected edge
+or transition segment has an authored fade do they plan again with the
+documented offset model and the usual unique rule resolution. Explicit
+manual fade candidates may use the stated offset and last-match hypotheses.
 """
 from . import wmusic_overlap as w, wmusic_output as output
 from .wmusic_fades import OFFSET_MODELS
@@ -49,7 +51,12 @@ def prepare(item, media):
     return s
 
 
-def plan(segments, rules, loop, loop_from, records, *, fade_model=None, last_match=False):
+# Zero-fade planning refuses these; a fade-aware plan may handle them.
+FADE_REFUSALS = ('bridge candidate requires zero-fade exit/entry sync', 'bridge fades unsupported')
+
+
+def plan(segments, rules, loop, loop_from, records, *, fade_model=None, last_match=False,
+         unique=False):
     """Insert bridges per *edge occurrence*, then use ordinary timeline math.
 
     Return expanded raw segments, direct rules, expanded loop index and a
@@ -62,8 +69,11 @@ def plan(segments, rules, loop, loop_from, records, *, fade_model=None, last_mat
         pairs.append((len(segments)-1,loop_from))
     if fade_model is not None and fade_model not in OFFSET_MODELS:
         raise ValueError('invalid bridge fade model')
+    # Manual fade models imply the last-match hypothesis unless the caller
+    # asks for the usual unique resolution (automatic mode).
+    last = (last_match or fade_model is not None) and not unique
     indices = [w.resolve_rule(rules,segments[i]['id'],segments[j]['id'],
-                              last_match=last_match or fade_model is not None) for i,j in pairs]
+                              last_match=last) for i,j in pairs]
     chosen = [rules[index] for index in indices]
     if not any(r.get('bridge') for r in chosen):
         return segments,rules,loop_from,False

@@ -82,7 +82,11 @@ class BridgeFadeTests(unittest.TestCase):
             with patch.object(w,'probe',side_effect=probe):
                 self.assertEqual(auto.write(legacy,m)['status'],'deferred')
                 auto.register_bridge(dict(schema=2,tree=node(children=[tr])),3)
-                self.assertEqual(auto.finish(root)['counts'],{'skipped':1})
+                # Automatic mode renders the bridge's own fades (split model).
+                self.assertEqual(auto.finish(root)['counts'],{'generated':1})
+                text=(root/'Track.overlap-fade-candidate-bridge-candidate.txtp').read_text()
+                self.assertIn('#m0^0.0~1.0=T',text)
+                self.assertIn('#m0^1.0~0.0=T',text)
                 registry=root/'!music-overlap-bridges.json'
                 self.assertTrue(registry.is_file())
                 manifest_path=root/'playlist.json'; manifest_path.write_text(json.dumps(m))

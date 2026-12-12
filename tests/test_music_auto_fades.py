@@ -106,6 +106,17 @@ class AutoFadeTests(unittest.TestCase):
         self.assertIn('#m0^1.0~0.0=T@-1~90+20~-1', text)
         self.assertIn('#m0^0.25~1.0=T@-1~0+15~-1', text)
 
+    def test_engine_curves_not_legacy_letters(self):
+        # Sine in (1) and SineRecip out (7): quarter-sine ramps, i.e.
+        # sin and cos, a constant-power pair. Legacy letters were P / p.
+        rules = [rule(source_fade=[20, 10, 7], dest_fade=[20, -10, 1])]
+        result, texts = self.generate(rules)
+        text = texts['Track.overlap-fade-candidate.txtp']
+        self.assertIn('#m0^1.0~0.0=Q@-1~90+20~-1', text)
+        self.assertIn('#m0^0.0~1.0=Q@-1~0+20~-1', text)
+        self.assertNotIn('=P@', text)
+        self.assertNotIn('=p@', text)
+
     def test_zero_fade_output_is_unchanged(self):
         # Fades only on an edge that never plays (2 -> 1): plain path.
         rules = [rule(), rule(src=[2], dst=[1], source_fade=[20, 10, 4])]

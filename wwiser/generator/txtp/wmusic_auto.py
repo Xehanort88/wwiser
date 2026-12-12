@@ -209,28 +209,40 @@ class AutoOverlap:
             rules, segments = overlap.select(manifest, pid, ids)
             looping = loop_from is not None
             expanded_loop = loop_from or 0
-            bridged = False
+            bridged = faded = False
             if any(r.get('bridge') for r in rules):
-                segments,rules,expanded_loop,bridged = bridges.plan(
-                    segments,rules,looping,expanded_loop,self.bridge_records)
+                try:
+                    segments,rules,expanded_loop,bridged = bridges.plan(
+                        segments,rules,looping,expanded_loop,self.bridge_records)
+                except ValueError as exc:
+                    if str(exc) not in bridges.FADE_REFUSALS:
+                        raise
+                    # Fades on a bridged edge or on the transition segment:
+                    # documented offsets, usual unique rule resolution.
+                    segments,rules,expanded_loop,bridged = bridges.plan(
+                        segments,rules,looping,expanded_loop,self.bridge_records,
+                        fade_model=fades.DOCUMENTED_MODEL, unique=True)
+                    faded = True
             media, resampled = self.resolve_media(segments), []
             if self.resampler:
                 media, resampled = self.resampler.apply(segments, media, legacy.parent)
             media, retimed = overlap.retime_silent(segments, media)
             prepared = [bridges.prepare(s, media) for s in segments]
-            faded = False
-            try:
-                windows = overlap.schedule(prepared, rules, looping, expanded_loop,
-                                           allow_zero_bridge=bridged)
-            except ValueError as exc:
-                if str(exc) != 'unsupported sync, fade or bridge' or not overlap.has_fades(rules):
-                    raise
+            if not faded:
+                try:
+                    windows = overlap.schedule(prepared, rules, looping, expanded_loop,
+                                               allow_zero_bridge=bridged)
+                except ValueError as exc:
+                    if str(exc) != 'unsupported sync, fade or bridge' or not overlap.has_fades(rules):
+                        raise
+                    faded = True
+            if faded:
                 # Transition fades on the selected edges: documented offsets
-                # (split model), the usual unique rule resolution.
+                # (split model) and curves, the usual unique rule resolution.
                 windows = fades.schedule(prepared, rules, looping, fades.DOCUMENTED_MODEL,
                                          expanded_loop, allow_zero_bridge=bridged,
-                                         last_match=False, allow_delay=True, clip_linear=True)
-                faded = True
+                                         curve_model=fades.DOCUMENTED_CURVES, last_match=False,
+                                         allow_delay=True, clip_linear=True)
             suffix = '.overlap-ordered-audition' if candidate else '.overlap'
             if found.get('step'):
                 # Legacy TXTP always plays a step group's first child (">1").

@@ -109,9 +109,17 @@ that would begin before the destination's first audible sample resumes at
 the level the authored ramp reaches there (exact for a linear curve; other
 curves are still rejected), and one that ends before any audio is dropped.
 An initial Play-action delay only moves the whole arrangement, so it is
-accepted with fades. Fade curves use the existing wwiser approximations.
-Such recipes are labelled `-fade-candidate`; arrangements whose played
-edges have no fades are unchanged.
+accepted with fades. Fade curves use the `interpolation` model below: the
+sound engine's curve function (`AkInterpolation::InterpolateNoCheck`, as
+ported in wwiser's RTPC code) evaluates a fade-out with the same curve from
+1 to 0, so a Sine fade-in and a SineRecip fade-out are sin and cos of the
+same phase, a constant-power pair. The SDK requires curves 0 to 8 to mirror
+each other around linear (AkEnums.h, `AkCurveInterpolation`). The `legacy`
+letters remain for manual auditions. Transition segments (bridges) with
+their own fades, or with fades on the edges around them, are planned the
+same way (offsets, curves, unique rules); bridges without fades keep the
+zero-fade plan. Such recipes are labelled `-fade-candidate`; arrangements
+whose played edges have no fades are unchanged.
 
 Jump selectors: "Jump to" (`eJumpToType`, `uJumpToID`) applies only when a
 transition's destination is a Music Playlist Container (Wwise Help,
@@ -306,8 +314,8 @@ clock before group trimming, so a sliced tail retains its original clock.
 Only simple unity-gain unautomated clips, exit/entry sync, post-exit enabled,
 and fade windows starting at or after entry and ending at or after exit are
 supported. Destination fades, bridges and complex sequences remain rejected.
-Automatic generation uses only the documented split model (see "Automatic
-generation").
+Automatic generation uses only the documented split model and the
+interpolation curves (see "Automatic generation").
 
 
 ## Real decoder CI
@@ -409,8 +417,8 @@ a positive core contributes its entry-to-exit length. A pre-only zero-core
 bridge may fade within its enabled pre-entry range; a fade cannot enable
 a disabled post-exit region. Unsupported windows are rejected.
 
-Automatic generation renders direct-rule transition fades (split model) but
-never bridge fades. When automatic overlap
+Automatic generation renders transition fades, including a bridge's own
+fades (split model, interpolation curves). When automatic overlap
 generation captures transition objects, it writes a local
 `!music-overlap-bridges.json` operational registry (including ambiguous
 or unsafe variants) beside the existing summary. Regenerate it from the
@@ -468,8 +476,9 @@ command. For example, with a schema-2 manifest and two selected segments,
 
 The curve option alone cannot enable fades. Output is exclusive-create.
 Replace the example IDs with a direct exit-to-entry edge. Existing bridge
-registry and loop options still apply. Automatic generation, clip automation
-and the original manual curve model (`legacy`) retain their mappings.
+registry and loop options still apply. Clip automation and the original
+manual curve model (`legacy`) retain their mappings; automatic transition
+fades use this interpolation model.
 
 ### Decoder audit
 

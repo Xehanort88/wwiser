@@ -7,6 +7,11 @@ OFFSET_MODELS = ('end', 'start', 'split')
 # fade-in offset the time "between the entry cue and the beginning of the
 # fade-in". That is the split model, used by automatic generation.
 DOCUMENTED_MODEL = 'split'
+# The sound engine's curve function (AkInterpolation::InterpolateNoCheck, as
+# ported in wwiser's RTPC code) evaluates a fade-out with the same curve from
+# 1 to 0: Sine in and SineRecip out form a constant-power pair. The
+# 'interpolation' model renders exactly that; 'legacy' letters approximate.
+DOCUMENTED_CURVES = 'interpolation'
 CURVE_MODELS = ('legacy', 'interpolation')
 
 # Preserve the original manual candidate and hnode_envelope mappings.
