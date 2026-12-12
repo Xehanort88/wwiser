@@ -468,6 +468,18 @@ def txtp(windows, output, loop=False):
                              (name, s['begin'] + end, s['begin'] + begin, gain_mod))
                 if pad:
                     lines.append("group = -S1 #p %d" % pad)
+            # Manual NextBeat only. Apply this additional envelope after
+            # the internal repeat envelopes, trim and placement. Partition
+            # cuts can put the first audible sample partway into the fade.
+            switch = s.get('switch_fade')
+            if switch:
+                clock = pad - begin
+                elapsed = max(0, -clock - switch[0])
+                if elapsed:
+                    lines.append('group = -S1 #p %d' % elapsed)
+                lines.append('group = -S1 #i' + wmusic_curves.command(switch, False, clock + elapsed))
+                if elapsed:
+                    lines.append('group = -S1 #r %d' % elapsed)
         if len(spans) > 1:
             lines.append("group = -L%d #@layer-v" % len(spans))
         if trailing:

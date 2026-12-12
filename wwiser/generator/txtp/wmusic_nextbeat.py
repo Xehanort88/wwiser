@@ -1,6 +1,6 @@
-"""Explicit one-shot NextBeat experiment for a direct, named switch transition.
+"""Explicit finite NextBeat experiment for a direct, named switch transition.
 
-The source starts with its own pre-entry. Requests count from the entry cue.
+The source starts with its own pre-entry. Requests count from the first entry cue.
 No event, stream readiness, rule priority or switch change is inferred.
 """
 import argparse
@@ -12,13 +12,13 @@ import tempfile
 
 from ...parser import wparser
 from .. import wgenerator, wlocator
-from . import wmusic_fades, wmusic_overlap as w, wmusic_scope as scope
+from . import wmusic_fades, wmusic_overlap as w, wmusic_scope as scope, wmusic_timeline
 from .wmusic_auto import AutoOverlap
 
 MAX_FRAME = 0x7fffffff
 
 
-def next_beat(meter, rate, request, delay, clock):
+def next_beat(meter, rate, request, delay, clock, *, restart_period=None):
     """First rounded beat strictly after the ready frame, relative to entry."""
     if (not scope._valid_meter(meter) or type(rate) is not int or rate <= 0 or
             any(type(n) is not int or not 0 <= n <= MAX_FRAME for n in (request, delay))):
@@ -31,12 +31,23 @@ def next_beat(meter, rate, request, delay, clock):
     ready = request + delay
     if period < 1 or ready >= MAX_FRAME:
         raise ValueError('unsupported beat period or ready frame')
+    base = 0
+    if restart_period is not None:
+        if type(restart_period) is not int or not 0 < restart_period <= MAX_FRAME:
+            raise ValueError('invalid repeat period')
+        # Apply preparation once, then choose the clock for the ready frame.
+        base = ready - (ready % restart_period)
+        ready -= base
     # Round each absolute beat once. A rational beat just above ready can
     # round back onto ready, in which case the next distinct beat is needed.
     number = ready // period + 1
     if round(number * period) <= ready:
         number += 1
     beat = round(number * period)
+    if restart_period is not None and beat >= restart_period:
+        # Entry is local beat zero, including a non-integral beat count.
+        number, beat = 0, restart_period
+    beat += base
     if beat > MAX_FRAME:
         raise ValueError('beat outside decoder range')
     return number, beat
@@ -152,8 +163,8 @@ def _active(index, manifest, pid, item_id, destination=False):
     item = obj['playlist']['pPlayList'][0]
     if destination and item['playlistItemID'] != item_id:
         raise ValueError('destination root does not match the selected item')
-    # Only the first occurrence. No jump into a suffix, loop expansion, step
-    # selection or random choice is implied by naming a source leaf.
+    # Only the first leaf. Naming it never authorizes a jump into a suffix,
+    # a step selection or a random choice.
     has_suffix = False
     while item['NumChildren']:
         if (item['eRSType'] or item['Loop'] != 1 or item['LoopMin'] or item['LoopMax']
@@ -197,7 +208,34 @@ def _active(index, manifest, pid, item_id, destination=False):
     return selected, meter, lookahead
 
 
-def capture(path, switch_id, row, source_item):
+def _repeat_rule(manifest, pid, source, row):
+    """Resolve only the named playlist row, independently of the switch matrix."""
+    if not source.get('restarts'):
+        raise ValueError('repeat requires an infinite first source leaf')
+    obj, = [o for o in manifest['music_scope']['objects']
+            if (o['bank'], o['id']) == (source['bank'], pid)]
+    rules = manifest['tree']['children'][0]['rules']
+    raw = obj['pRules']
+    if (type(row) is not int or not 0 <= row < len(rules)
+            or len(raw) != len(rules) or len(raw) != obj['numRules']):
+        raise ValueError('invalid zero-based playlist repeat rule index')
+    sid = source['id']
+    matches = []
+    for i, (r, bank_row) in enumerate(zip(rules, raw)):
+        if (bank_row['uNumSrc'] != 1 or bank_row['uNumDst'] != 1
+                or r['src'] != bank_row['srcID'] or r['dst'] != bank_row['dstID']):
+            raise ValueError('unsupported playlist repeat selectors')
+        if r['src'][0] in (sid, -1) and r['dst'][0] in (sid, -1):
+            matches.append(i)
+    rule = rules[row]
+    if (row not in matches or raw[row]['AllocTransObjectFlag'] or rule['bridge'] is not None
+            or any(rule['selectors'].values()) or rule['sync'] != 7 or rule['entry'] != 0
+            or not rule['pre'] or not rule['post']):
+        raise ValueError('requires a matching direct exit-to-entry repeat with pre and post enabled')
+    return rule, matches
+
+
+def capture(path, switch_id, row, source_item, *, repeat_rule_index=None):
     parser = wparser.Parser()
     if not parser.parse_bank(str(path)):
         raise ValueError('expected an unwrapped Wwise bank')
@@ -211,7 +249,7 @@ def capture(path, switch_id, row, source_item):
             index.register(bank.get_id(), sid.value(), node)
     src, dst, jump, fade, matches, argument, keys = _switch(index, bank.get_id(), switch_id, row)
     first, last = _render(bank, src, dst)
-    source, meter, _ = _active(index, first, src, source_item)
+    source, meter, source_lookahead = _active(index, first, src, source_item)
     ending, dest_meter, lookahead = _active(index, last, dst, jump['item'], True)
     if ending['id'] != jump['single_leaf'] or ending['entry'] != 0 or ending['exit'] != ending['duration']:
         raise ValueError('requires a full-length destination with entry at zero')
@@ -223,24 +261,127 @@ def capture(path, switch_id, row, source_item):
                 source_segment=source['id'], destination_segment=ending['id'],
                 source_meter=meter, destination_meter=dest_meter,
                 destination_lookahead_ms=lookahead)
+    if repeat_rule_index is not None:
+        repeat, matches = _repeat_rule(first, src, source, repeat_rule_index)
+        source['repeat_rule'] = repeat
+        info.update(repeat_rule_index=repeat_rule_index, matching_repeat_rules=matches,
+                    repeat_rule=repeat, source_lookahead_ms=source_lookahead)
     return [source, ending], fade, info
 
 
-def plan(segments, media, fade, meter, request, delay, clock, model):
+def _repeat_spans(source, dest, rule, model, overlap, sync, start, duration, curve):
+    """Finite prefix of the chosen self-loop, with a separate switch envelope."""
+    if overlap not in ('tails', 'live', 'running') or model not in ('start', 'end'):
+        raise ValueError('choose repeat fade placement and overlap hypotheses')
+    period = source['x'] - source['e']
+    stop = start + duration
+    # live/tails freeze the set of voices just before sync. running also
+    # schedules repeats during the outgoing switch fade. Endpoints exclusive.
+    horizon = stop if overlap == 'running' else sync
+    count = (horizon - 1) // period + 1
+    if count + 1 > wmusic_timeline.MAX_INSTANCES:
+        raise ValueError('repeat instance budget exceeded')
+    # Compile a single selected edge. The first copy gives its outgoing
+    # envelope and the second its incoming envelope. No implicit row order.
+    pair = [source, source]
+    if any(rule['source_fade'][:2] + rule['dest_fade'][:2]):
+        windows = wmusic_fades.schedule(pair, [rule], False, model, curve_model='interpolation')
+    else:
+        windows = w.schedule(pair, [rule])
+    outgoing, incoming = (span[0] for span in windows[0])
+    internal = outgoing.get('transition_fade')
+    if internal and source['begin'] + internal[0] + internal[1] > MAX_FRAME:
+        raise ValueError('repeat envelope outside decoder range')
+    if internal and internal[0] < source['x']:
+        raise ValueError('repeat fade before exit would need a cancellation model')
+    spans, voices = [], []
+    for i in range(count):
+        origin = i * period
+        entry = origin + source['e']
+        exit_at = origin + source['x']
+        # A pre-entry can already be sounding when its associated exit
+        # transition is superseded. Keep its inbound envelope on its own clock.
+        item = dict(incoming if i else source, occurrence=(i, 0), origin=origin)
+        end = source['t']
+        if exit_at < horizon and internal:
+            item['transition_fade'] = internal
+            end = outgoing['t']
+        if origin + end <= sync:
+            role = 'finished'
+        elif exit_at < sync:
+            role = 'previous'
+        elif origin >= sync:
+            role = 'future'
+        elif entry >= sync:
+            role = 'pre-entry'
+        else:
+            role = 'active'
+        # Previous tails either ring out independently or receive both
+        # envelopes. Never replace the repeat fade with the switch fade.
+        if origin + end > start and not (role == 'previous' and overlap == 'tails'):
+            item['switch_fade'] = (start - origin, duration, curve)
+            end = min(end, stop - origin)
+        if origin + end > MAX_FRAME:
+            raise ValueError('repeat tail outside decoder range')
+        spans.append((item, 0, end, origin))
+        voices.append(dict(iteration=i, role=role, origin=origin, entry=entry, exit=exit_at,
+                           end=origin + end, repeat_in='transition_fade_in' in item,
+                           repeat_out='transition_fade' in item, switch_out='switch_fade' in item))
+    if not any(v['end'] == stop and v['switch_out'] for v in voices):
+        raise ValueError('no source voice covers the end of the switch fade')
+    spans.append((dict(dest, occurrence=(count, 0), origin=sync), 0, dest['t'], sync))
+    windows = [spans]
+    w.compile_windows(windows)  # validate layer and group budgets in inspection mode too
+    return windows, voices
+
+
+def plan(segments, media, fade, meter, request, delay, clock, model, *,
+         beat_phase=None, repeat_fade_model=None, overlap_model=None):
     source, dest = [w.prepare(s, media) for s in segments]
     if ('clips' in source or 'clips' in dest or dest['e'] or dest['x'] != dest['t']
             or model not in ('start', 'end')):
         raise ValueError('unsupported clip, ending or offset model')
     rate = source['rate']
-    number, relative = next_beat(meter, rate, request, delay, clock)
+    repeat = segments[0].get('repeat_rule')
+    period = source['x'] - source['e']
+    if repeat is None:
+        if any(v is not None for v in (beat_phase, repeat_fade_model, overlap_model)):
+            raise ValueError('repeat hypotheses require an explicit playlist repeat rule index')
+        number, relative = next_beat(meter, rate, request, delay, clock)
+        if segments[0].get('restarts') and source['e'] + relative >= period:
+            raise ValueError('next occurrence may already be in pre-entry')
+    else:
+        if not segments[0].get('restarts'):
+            raise ValueError('repeat requires an infinite source')
+        if dest['rate'] != rate or dest['channels'] != 2:
+            raise ValueError('requires stereo sources at a common rate')
+        if beat_phase not in ('restart', 'continuous'):
+            raise ValueError('choose an explicit repeat beat phase')
+        number, relative = next_beat(meter, rate, request, delay, clock,
+                                     restart_period=period if beat_phase == 'restart' else None)
     sync = source['e'] + relative
-    if segments[0].get('restarts') and sync >= source['x'] - source['e']:
-        raise ValueError('next occurrence may already be in pre-entry')
     duration = w.frames(fade['transitionTime'], rate)
     offset = w.frames(fade['iFadeOffset'], rate)
     start = sync + offset - (duration if model == 'end' else 0)
-    if (sync >= source['x'] or duration <= 0 or start < sync or start + duration > source['t']
-            or max(source['begin'] + source['t'], dest['begin'] + dest['t'], sync + dest['t']) > MAX_FRAME):
+    if (duration <= 0 or start < sync or max(start + duration, source['begin'] + source['t'],
+            dest['begin'] + dest['t'], sync + dest['t']) > MAX_FRAME):
+        raise ValueError('beat or complete fade outside supported source window')
+    timing = dict(rate=rate, clock=clock, request_frame=request, ready_delay_frames=delay,
+                  ready_frame=request+delay, beat_number=number, beat_frame=relative,
+                  entry_frame=source['e'], sync_frame=sync,
+                  fade_offset_model=model, fade_start=start, fade_end=start+duration,
+                  frames=max(sync+dest['t'], start+duration))
+    if repeat is not None:
+        windows, voices = _repeat_spans(source, dest, repeat, repeat_fade_model, overlap_model,
+                                        sync, start, duration, fade['eFadeCurve'])
+        timing.update(beat_phase=beat_phase, repeat_fade_offset_model=repeat_fade_model,
+                      overlap_model=overlap_model, period_frames=period,
+                      request_iteration=request // period, ready_iteration=(request+delay) // period,
+                      beat_iteration=relative // period, beat_in_iteration=relative % period,
+                      active_before_sync=(relative-1) // period, source_instances=voices,
+                      frames=max(timing['frames'], max(v['end'] for v in voices)))
+        return windows, timing
+    if sync >= source['x'] or start + duration > source['t']:
         raise ValueError('beat or complete fade outside supported source window')
     # Only this copy gets a virtual exit. Scope, jump, entry and ready-time
     # checks are complete. Reuse the existing isolated finite fade compiler.
@@ -249,11 +390,7 @@ def plan(segments, media, fade, meter, request, delay, clock, model):
                                                        fade['eFadeCurve']], dest_fade=[0, 0, 4])
     windows = wmusic_fades.schedule([dict(source, x=sync), dest], [edge], False, model,
                                     curve_model='interpolation')
-    return windows, dict(rate=rate, clock=clock, request_frame=request, ready_delay_frames=delay,
-                         ready_frame=request+delay, beat_number=number, beat_frame=relative,
-                         entry_frame=source['e'], sync_frame=sync,
-                         fade_offset_model=model, fade_start=start, fade_end=start+duration,
-                         frames=max(sync+dest['t'], start+duration))
+    return windows, timing
 
 
 def main():
@@ -262,10 +399,17 @@ def main():
     p.add_argument('--switch', type=int, required=True)
     p.add_argument('--rule-index', type=int, required=True, help='Zero-based, explicitly named row')
     p.add_argument('--source-item', type=int, required=True, help='First playable playlist item ID')
-    p.add_argument('--request-frame', type=int, required=True, help='Samples after the source entry cue')
+    p.add_argument('--request-frame', type=int, required=True, help='Samples after the first source entry cue')
     p.add_argument('--ready-delay-frames', type=int, required=True, help='Assumed extra preparation time')
     p.add_argument('--clock', choices=('entry-bpm', 'entry-quarter'), required=True)
     p.add_argument('--fade-offset-model', choices=('end', 'start'), required=True)
+    p.add_argument('--repeat-rule-index', type=int, help='Zero-based rule in the source playlist')
+    p.add_argument('--beat-phase', choices=('restart', 'continuous'),
+                   help='Restart on each entry or keep the first entry clock')
+    p.add_argument('--repeat-fade-offset-model', choices=('end', 'start'),
+                   help='Independent offset hypothesis for the playlist repeat')
+    p.add_argument('--overlap-model', choices=('tails', 'live', 'running'),
+                   help='Preserve previous tails, fade live voices, or keep repeating through fade')
     p.add_argument('--media-dir', type=Path, required=True)
     p.add_argument('--media-map', type=Path)
     p.add_argument('--cli', type=Path, required=True)
@@ -274,17 +418,27 @@ def main():
     try:
         if args.output and not args.output.name.endswith('-nextbeat-candidate.txtp'):
             raise ValueError('use a new -nextbeat-candidate.txtp filename')
-        segments, fade, info = capture(args.bank, args.switch, args.rule_index, args.source_item)
+        choices = (args.repeat_rule_index, args.beat_phase, args.repeat_fade_offset_model, args.overlap_model)
+        if any(v is not None for v in choices) and None in choices:
+            raise ValueError('supply repeat rule index, beat phase, repeat fade offset and overlap model together')
+        segments, fade, info = capture(args.bank, args.switch, args.rule_index, args.source_item,
+                                       repeat_rule_index=args.repeat_rule_index)
         resolver = AutoOverlap(args.media_dir, args.cli, media_map=args.media_map)
         windows, timing = plan(segments, resolver.resolve_media(segments), fade,
                                info['source_meter']['meter'], args.request_frame,
-                               args.ready_delay_frames, args.clock, args.fade_offset_model)
+                               args.ready_delay_frames, args.clock, args.fade_offset_model,
+                               beat_phase=args.beat_phase, repeat_fade_model=args.repeat_fade_offset_model,
+                               overlap_model=args.overlap_model)
         report = dict(info, **timing)
         if args.output:
             recipe = w.txtp(windows, args.output)
             with args.output.open('x', encoding='utf-8') as f:
                 f.write('# Manual NextBeat candidate with interpolation. Explicit row and timing hypotheses, unverified in game.\n')
                 for name, value in report.items():
+                    if name == 'source_instances':
+                        for voice in value:
+                            f.write('# source_instance = %s\n' % json.dumps(voice, allow_nan=False))
+                        continue
                     f.write('# %s = %s\n' % (name, json.dumps(value, allow_nan=False)))
                 f.write(recipe)
         print(json.dumps(report, indent=2, allow_nan=False))

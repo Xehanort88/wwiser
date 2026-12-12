@@ -622,8 +622,9 @@ Use the `music_scope.objects` section of a fresh playlist manifest.
    targeting the root with a single fixed leaf is supported.
 3. Under the source playlist's `playlist.pPlayList`, follow the first child
    to its playable leaf. Supply its **playlistItemID** as `--source-item`.
-   The experiment covers the first occurrence only. A repeating leaf
-   cannot switch once the next pre-entry may have started.
+   Without the repeat options below, only the first occurrence is
+   supported. The original guard rejects a switch once the next pre-entry
+   may have started.
 
 Supported paths use one top-level best-match switch argument, unambiguous
 keys and two simple stereo clips at the same rate. The source uses NextBeat
@@ -665,3 +666,77 @@ sample rounding, timing of switch requests or choice between bank rows.
   source and destination keys, segment position at request, remaining
   look-ahead, beat callbacks and the destination entry. PCM tests verify
   rendering against the chosen schedule, independently of runtime timing.
+
+### Manual requests during repeated playback
+
+An infinite first leaf can now play a finite number of times before an
+explicit switch. Keep the original command and add **all four** repeat
+options. The switch and playlist rows are separate zero-based indices.
+Inspect the source playlist's own `pRules` to choose its internal repeat.
+The following example uses a synthetic bank with 14,400 frames per repeat
+and 7,200 frames of pre-entry at 48 kHz.
+
+    python -m wwiser.generator.txtp.wmusic_nextbeat music.bnk --switch 100 --rule-index 1 --source-item 602 --request-frame 14200 --ready-delay-frames 200 --clock entry-bpm --fade-offset-model end --repeat-rule-index 1 --beat-phase restart --repeat-fade-offset-model end --overlap-model live --media-dir WEM --cli /path/to/vgmstream-cli
+
+Here the request precedes the second entry by 200 frames. Preparation
+ends exactly on that entry. The strict next beat at 300 BPM is 9,600
+frames later, at output frame 31,200. The previous copy is fading out,
+the second is active and the third has begun its pre-entry. The ending
+starts once at 31,200. The output is finite and has no loop tags.
+
+* `--repeat-rule-index` must match the selected segment back to itself.
+  An explicitly chosen wildcard is allowed. The report lists all matching
+  repeat rows separately from the matching switch rows. Only direct
+  exit-to-entry repeats with both pre-entry and post-exit enabled are
+  supported. The first leaf must have a fixed infinite count. Later
+  siblings are never selected. All single-bank switch restrictions above
+  still apply.
+* `--beat-phase restart` resets the beat clock at each entry. Each entry
+  is eligible as local beat zero, including when the loop contains a
+  fractional number of beats. `continuous` counts rational beat positions
+  from the first entry. Both use the chosen `--clock` and select the first
+  rounded beat strictly after request plus delay. The delay is applied once
+  even if readiness crosses several iterations. Neither track's reported
+  look-ahead is added automatically.
+* `--repeat-fade-offset-model end|start` places repeat envelopes independently
+  of the switch's `--fade-offset-model`. The first copy has no inbound fade.
+  A repeat fade-out beginning before exit is rejected because cancelling
+  an already running fade would need another hypothesis. Natural source
+  ends can truncate individual envelopes without compressing their slopes.
+  At least one switched voice must reach the switch fade end.
+* `--overlap-model` selects how the switch affects the source voices.
+  All three models retain pre-entry audio that began before sync, including
+  its own inbound fade. The destination never receives the source fade.
+
+| Model | Schedule new starts and internal exits strictly before | Previous post-exit tails |
+| --- | --- | --- |
+| `tails` | Switch sync | Finish independently, even past the ending |
+| `live` | Switch sync | Multiply the switch fade by the existing gain |
+| `running` | Switch fade end | Multiply both fades and continue scheduling repeats |
+
+For `tails` and `live`, a switch exactly at exit supersedes the repeat
+fade-out at that exit. No voice starts on the cutoff frame. For `running`,
+a voice starting during the switch fade joins at its elapsed gain. These
+are explicit scheduling hypotheses. The finite arrangement is bounded by
+the existing instance, layer and compiled timeline limits.
+
+`request_frame`, `ready_frame` and `beat_frame` remain relative to the
+first entry. Zero-based iterations use the integer period X − E.
+`beat_number` is local for `restart` and global for `continuous`.
+`active_before_sync` describes the preceding sample, so it can differ
+from `beat_iteration` at an exact boundary. Each `source_instances` row
+gives absolute output coordinates, its role immediately before sync,
+its nominal cues, its exclusive scheduled end and applied envelopes.
+
+[Audiokinetic's active segment query](https://github.com/audiokinetic/WwiseIncludes/blob/be96b3af20bf27647f458bac10d973a63cd75e02/SDK/include/AK/MusicEngine/Common/AkMusicEngine.h#L86-L103)
+distinguishes a single active segment from overlapping pre-entry audio.
+[The authoring guide](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=170)
+describes when the source can reach its post-exit. Neither establishes
+how a particular engine build handles already scheduled repeats at switch
+time. To distinguish the models, compare requests bracketing entry, one
+during a previous tail, and one whose fade crosses the next pre-entry.
+Use beat and entry callbacks plus an audio-frame clock and distinguishable
+voice signals. Millisecond position queries alone cannot resolve one-frame
+differences. The [synthetic PCM checks](tests/test_music_decoder_nextbeat_repeat.py)
+cover seek, reset and partition cuts. These results convey no automatic
+eligibility or proof of game runtime equivalence.

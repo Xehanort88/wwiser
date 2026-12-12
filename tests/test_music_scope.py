@@ -41,11 +41,12 @@ def music(parent, children, flag=0, tempo=120., beats=4, unit=4, grid=1000., off
             + pack('ddfBBBI', grid, offset, tempo, beats, unit, flag, 0))
 
 
-def row(src=(-1,), dst=(-1,), jump=0, kind=0, sync=7, bridge=None, fade=(50, 8, -12)):
+def row(src=(-1,), dst=(-1,), jump=0, kind=0, sync=7, bridge=None, fade=(50, 8, -12),
+        fade_in=(0, 4, 0), pre=1, post=255):
     def ids(values):
         return pack('I', len(values)) + b''.join(pack('i', i) for i in values)
-    raw = (ids(src) + ids(dst) + pack('iIiIIB', *fade, sync, 0, 255)
-           + pack('iIiIIHHBBB', 0, 4, 0, 0, jump, kind, 0, 1, 0, int(bridge is not None)))
+    raw = (ids(src) + ids(dst) + pack('iIiIIB', *fade, sync, 0, post)
+           + pack('iIiIIHHBBB', *fade_in, 0, jump, kind, 0, pre, 0, int(bridge is not None)))
     if bridge is not None:
         raw += pack('IiIiiIiBB', bridge, 20, 3, -5, 40, 5, 10, 255, 0)
     return raw
@@ -66,10 +67,12 @@ def item(iid, sid=0, children=(), kind=None, loop=1, low=0, high=0):
             + b''.join(children))
 
 
-def playlist(sid=201, parent=100, children=(301,), root=None, count=2, **meter):
+def playlist(sid=201, parent=100, children=(301,), root=None, count=2, rules=None, **meter):
     if root is None:
         root = item(701, children=(item(702, 301),))
-    return hirc(13, sid, music(parent, children, **meter) + pack('I', 1) + row(fade=(0, 4, 0))
+    if rules is None:
+        rules = (row(fade=(0, 4, 0)),)
+    return hirc(13, sid, music(parent, children, **meter) + pack('I', len(rules)) + b''.join(rules)
                 + pack('I', count) + root)
 
 
