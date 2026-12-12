@@ -53,7 +53,10 @@ class InstanceTests(unittest.TestCase):
         text=w.txtp(f.schedule([s],[r],True,'start'),'out.txtp',True)
         self.assertIn('group = -S1 #p 50\ngroup = -S1 #m0^0.0~1.0=T@-1~10+80~-1',text)
         s=w.prepare(segment(clip(1,duration=100,end=20)),{1:media(1)})
-        text=w.txtp(f.schedule([s],[r],True,'start'),'out.txtp',True)
+        # The first loop occurrence has no incoming fade and a 90-sample
+        # periodic window does not include the next occurrence's raw wrap.
+        # A finite second occurrence exposes the wrap at local sample 100.
+        text=w.txtp(f.schedule([s,s],[r],False,'start'),'out.txtp',False)
         self.assertIn('group = -S1 #p 100\ngroup = -S1 #m0^0.0~1.0=T@-1~10+80~-1',text)
 
     def test_manual_only_and_invalid_boundary(self):

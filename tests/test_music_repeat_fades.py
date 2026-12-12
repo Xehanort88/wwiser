@@ -24,7 +24,7 @@ class RepeatFadeTests(unittest.TestCase):
         self.assertEqual(s,before)
 
     def test_partition_keeps_piece_anchors_and_fade_phase(self):
-        s=w.prepare(segment(clip(1,play=7,begin=-7,end=400),
+        s=w.prepare(segment(clip(1,play=7,begin=-7,end=400,duration=10),
                             clip(2,play=3,duration=400),
                             duration=400,entry=0,exit=400),
                     {1:media(1,10),2:media(2,400)})
