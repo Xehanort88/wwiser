@@ -66,6 +66,10 @@ Single finite segments without transitions, gain/delay/state, ambiguous or
 parallel playlists, switch ancestry, step selection, variable loop counts,
 entries after an infinite loop, and unsupported rule/media types are skipped.
 Select a playlist directly when the event tree contains multiple branches.
+A clip whose authored source length differs from the decoded media by up to
+10 ms is accepted when its end trim stops inside the decoded media, since
+that tail is never played. Such differences can follow resampling and codec
+block alignment. Untrimmed, repeating or larger mismatches are still rejected.
 The GUI and bank-to-audio integration still require local validation.
 
 
