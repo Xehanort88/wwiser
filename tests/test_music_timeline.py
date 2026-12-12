@@ -87,8 +87,11 @@ class TimelineTests(unittest.TestCase):
         text=w.txtp(w.schedule([s],[rule()],True),'out.txtp',True)
         self.assertEqual(text.count('#m0^1.0~0.0=p@-1~0.11+0.01~-1'),3)
         self.assertIn('#B 120 #m0^1.0~0.0=p@-1~0.11+0.01~-1\ngroup = -S1 #r 90',text)
-        with self.assertRaises(ValueError):
-            w.txtp(w.schedule([seg(envelopes=[env])],[rule()],True),'out.txtp',True)
+        # Source begin trim: the file is trimmed so the curve starts at the
+        # first played sample; the window trim stays at group level.
+        text=w.txtp(w.schedule([seg(envelopes=[env])],[rule()],True),'out.txtp',True)
+        self.assertEqual(text.count('#r 5 #m0^1.0~0.0=p@-1~0.11+0.01~-1'),3)
+        self.assertIn('#B 125 #r 5 #m0^1.0~0.0=p@-1~0.11+0.01~-1\ngroup = -S1 #r 90',text)
         with self.assertRaises(ValueError):
             w.envelope_commands([dict(env,shape='?')])
 

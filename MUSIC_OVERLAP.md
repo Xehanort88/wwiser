@@ -27,8 +27,9 @@ loops and repeating multi-segment sequences with optional one-shot prefix,
 a unique direct playlist rule, exit-to-entry sync, zero transition fades,
 stereo sources of equal decoded sample rate, and one or more supported parallel clips per segment. Finite source wrapping is available as a separately labelled candidate. Supported volume/fade automation uses
 existing wwiser envelope conversion, with window trims at group level. It
-requires a zero source begin trim and newly exported manifests containing the
-envelopes. Non-volume automation remains unsupported. Timeline budgets are
+requires newly exported manifests containing the envelopes. As in legacy
+TXTP, the curve is measured from the clip's first played sample: a positive
+source begin trim is applied at file level so the curve's clock starts there. Non-volume automation remains unsupported. Timeline budgets are
 256 scheduled instances and 32 simultaneous layers; oversized windows are partitioned when safe.
 No new PCM decoder validation is implied for these extensions. It does not reproduce random choices or
 infer cross-playlist/switch transitions, ancestor-rule precedence, start/stop
@@ -88,8 +89,8 @@ source trims and staggered positions, including multiple active clips across
 loop seams. Segment-local coordinates are converted to media-local coordinates
 before padding/mixing. Trailing silence and silent windows in nonempty recipes
 are preserved. Sequential/step/random track selection, unsupported automation,
-incompatible rates/channels and nonzero begin trim with automation remain
-unsupported. See finite source-wrap candidates below for repeat restrictions.
+incompatible rates/channels, and automation on repeated pieces that also
+need a positive begin trim remain unsupported. See finite source-wrap candidates below for repeat restrictions.
 The expanded layer budget is 32 simultaneously active layers.
 
 Automatic multi-clip recipes are explicitly named

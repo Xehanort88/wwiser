@@ -59,8 +59,8 @@ def prepare(segment, media, frames, media_key=lambda c: c['media']):
                     repeated=repeated, envelopes=env, gain_db=c.get('gain_db', 0), **m)
         if repeated and (c.get('automation') or env):
             item['clip_groups'] = wmusic_automation.prepare(c, length, rate, frames)
-        elif env and source_start:
-            raise ValueError('automated source begin trim not validated')
+        # A positive source begin trim with automation is written with the
+        # curve anchored at the first played sample (see wmusic_overlap.txtp).
         prepared.append(item)
     return dict(id=segment['id'], t=t, e=e, x=x, rate=rate,
                 channels=channels, clips=prepared)

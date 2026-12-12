@@ -317,8 +317,6 @@ def _prepare_simple(segment, media):
     envelopes = c.get('envelopes', [])
     if c.get('automation') and 'envelopes' not in c:
         raise ValueError("missing automation data")
-    if envelopes and begin != 0:
-        raise ValueError("automated source begin trim not validated")
     return dict(id=segment['id'], t=t, e=e, x=x, begin=begin,
                 envelopes=envelopes, gain_db=c.get('gain_db', 0), **m)
 
@@ -441,7 +439,7 @@ def txtp(windows, output, loop=False):
             if transition or fade_in or groups:
                 # Each transition envelope gets an independent mixer stage.
                 # The decoder otherwise coalesces full-range adjacent fades.
-                if envelopes and s['begin']:
+                if envelopes and s['begin'] and ('transition_clip_start' in s or groups):
                     raise ValueError('automated source begin trim not validated')
                 base = '%s #i #B %d' % (name,s['begin']+end)
                 if 'transition_clip_start' in s:
@@ -481,6 +479,15 @@ def txtp(windows, output, loop=False):
                     clock = 0
                     mods = [wmusic_curves.command(f,inc,clock) for f,inc in
                             ((fade_in,True),(transition,False)) if f]
+                elif envelopes and s['begin']:
+                    # Clip automation is relative to the first played sample
+                    # (after the source begin trim), as in legacy TXTP. Trim
+                    # the file so both the curve and the fades share that clock.
+                    trim = begin
+                    mods = [wmusic_curves.command(f,inc,0) for f,inc in
+                            ((fade_in,True),(transition,False)) if f]
+                    lines.append(base + ' #r %d' % s['begin']
+                                 + envelope_commands(envelopes) + gain_mod)
                 else:
                     trim = s['begin']+begin
                     mods = [wmusic_curves.command(f,inc,s['begin']) for f,inc in
@@ -497,10 +504,14 @@ def txtp(windows, output, loop=False):
                 if pad:
                     lines.append('group = -S1 #p %d' % pad)
             elif envelopes:
-                if s['begin']:
-                    raise ValueError("automated source begin trim not validated")
                 mods = envelope_commands(envelopes) + gain_mod
-                lines.append("%s #i #B %d%s" % (name, end, mods))
+                if s['begin']:
+                    # Clip automation is relative to the first played sample
+                    # (after the source begin trim), as in legacy TXTP: a
+                    # file-level trim moves the curve's clock to that sample.
+                    lines.append("%s #i #B %d #r %d%s" % (name, s['begin'] + end, s['begin'], mods))
+                else:
+                    lines.append("%s #i #B %d%s" % (name, end, mods))
                 # Trim at group level so the fade clock remains at clip origin.
                 if begin:
                     lines.append("group = -S1 #r %d" % begin)
