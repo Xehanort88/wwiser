@@ -167,8 +167,13 @@ class RepeatTests(unittest.TestCase):
                 self.assertEqual(windows[0][-1][3], n*14400+7200)
         with self.assertRaisesRegex(ValueError, 'compiled timeline entry budget'):
             self.plan(data, 210*14400 - 1)
-        # The conflicting wildcard and specific row still fail ordinary resolution.
+        # A conflicting specific row overrides only the pinned default row
+        # (serialized first); in the other order resolution still fails.
         rules = [self.capture(i)[2]['repeat_rule'] for i in (0, 1)]
+        default = [i for i, r in enumerate(rules) if nb.w.is_default_rule(r)]
+        if default == [0]:
+            self.assertEqual(nb.w.resolve_rule(rules, 300, 300), 1)
+            rules.reverse()
         with self.assertRaisesRegex(ValueError, 'unique'):
             nb.w.resolve_rule(rules, 300, 300)
 

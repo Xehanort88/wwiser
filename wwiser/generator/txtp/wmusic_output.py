@@ -36,9 +36,17 @@ def sidecar(legacy, suffix, windows=None):
     return legacy.with_name(stem + marker + suffix)
 
 
+# Derived from the legacy rendering of the same tree, not part of its identity.
+DERIVED_KEYS = ('legacy_single_sound',)
+
+
+def manifest_digest(manifest):
+    return digest({k: v for k, v in manifest.items() if k not in DERIVED_KEYS})
+
+
 def duplicate_base(directory, name, manifest):
     """Distinct authored trees must not share the legacy audio-only hash."""
-    return Path(directory) / (safe_stem(name) + '~' + digest(manifest) + '.txtp')
+    return Path(directory) / (safe_stem(name) + '~' + manifest_digest(manifest) + '.txtp')
 
 
 def existing_recipes(legacy):

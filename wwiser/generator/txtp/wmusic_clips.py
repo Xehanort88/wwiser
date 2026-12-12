@@ -30,10 +30,10 @@ def prepare(segment, media, frames, media_key=lambda c: c['media']):
     if len(formats) != 1:
         raise ValueError('mixed clip sample rates or channel counts')
     rate, channels = next(iter(formats))
-    if rate <= 0 or channels != 2:
+    if rate <= 0 or not 1 <= channels <= 8:
         raise ValueError('invalid or unsupported clip format')
     t, e, x = [frames(segment[k], rate) for k in ('duration', 'entry', 'exit')]
-    if not 0 <= e < x <= t:
+    if not 0 <= e <= x <= t or t <= 0:
         raise ValueError('invalid segment cues')
     prepared = []
     for c in clips:
@@ -57,6 +57,8 @@ def prepare(segment, media, frames, media_key=lambda c: c['media']):
         length = source_end - source_start
         item = dict(start=start, stop=start+length, begin=source_start,
                     repeated=repeated, envelopes=env, gain_db=c.get('gain_db', 0), **m)
+        if c.get('silent'):
+            item['silent'] = True
         if repeated and (c.get('automation') or env):
             item['clip_groups'] = wmusic_automation.prepare(c, length, rate, frames)
         # A positive source begin trim with automation is written with the

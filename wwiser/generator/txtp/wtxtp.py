@@ -126,6 +126,10 @@ class Txtp(object):
                 self._overlap_manifest = None
         printer = wtxtp_printer.TxtpPrinter(self, self._troot)
         printer.prepare() #simplify tree
+        if self._overlap_manifest and printer._simplifier.get_sounds_count() == 1:
+            # Legacy keeps a lone default-silenced sound audible
+            # (TxtpPrinter.ignore_silenced); record its post-simplify count.
+            self._overlap_manifest['legacy_single_sound'] = True
 
         # may have files but all silent
         if not printer.has_sounds():

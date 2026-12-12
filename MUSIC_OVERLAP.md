@@ -25,11 +25,13 @@ to the media directory. Put output and media on the same drive.
 The scheduler supports explicitly chosen finite sequences and single-segment
 loops and repeating multi-segment sequences with optional one-shot prefix,
 a unique direct playlist rule, exit-to-entry sync, zero transition fades,
-stereo sources of equal decoded sample rate, and one or more supported parallel clips per segment. Finite source wrapping is available as a separately labelled candidate. Supported volume/fade automation uses
+sources of equal decoded sample rate and channel count (mono or more), and one or more supported parallel clips per segment. Finite source wrapping is available as a separately labelled candidate. Supported volume/fade automation uses
 existing wwiser envelope conversion, with window trims at group level. It
 requires newly exported manifests containing the envelopes. As in legacy
 TXTP, the curve is measured from the clip's first played sample: a positive
-source begin trim is applied at file level so the curve's clock starts there. Non-volume automation remains unsupported. Timeline budgets are
+source begin trim is applied at file level so the curve's clock starts there. Low/high-pass filter automation is ignored as legacy TXTP
+ignores it (`hnode_envelope` ignorable types); such recipes are labelled
+`-filter-candidate`. Other non-volume automation remains unsupported. Timeline budgets are
 256 scheduled instances and 32 simultaneous layers; oversized windows are partitioned when safe.
 No new PCM decoder validation is implied for these extensions. It does not reproduce random choices or
 infer cross-playlist/switch transitions, ancestor-rule precedence, start/stop
@@ -197,8 +199,16 @@ remain optional.
 Regenerate metadata to capture the authored node roles. A normal music track's
 already inherited static attenuation (strictly above -96 dB and at most 0 dB)
 is applied once to each of its clips using existing TXTP volume commands.
-Other gain scopes, boosts, silence/state changes and ambiguous stacked track
-gains are rejected. This is a candidate: applying gain before clip mixing can
+Like legacy TXTP, a boost is kept, and a state/RTPC-controlled music track
+uses its default-state volume: at or below -96 dB it is silent, written as a
+`?` line with the same timing and a `##silenced` note (remove the `?` to hear
+the layer), otherwise its volume is applied. As in legacy
+`TxtpPrinter.ignore_silenced`, when the legacy TXTP has a single sound after
+simplification (recorded in the manifest as `legacy_single_sound`, which is
+excluded from duplicate-name digests) and that sound is silent by default,
+it is played without its volume. Such recipes are labelled
+`-state-candidate`; the game changes these volumes at runtime. Other gain
+scopes and ambiguous stacked track gains are rejected. This is a candidate: applying gain before clip mixing can
 differ in rounding from applying it after mixing.
 
 A nonnegative delay on an isolated, non-repeating Play action before a playlist
@@ -261,7 +271,7 @@ matches are supported. Source and destination flags are preserved separately
 from bridge flags. Ordinary no-bridge recipes are unchanged.
 Automatic recipes are labelled `-bridge-candidate`. This does not enable
 the unverified last-serialized-rule hypothesis. If a specific bridge rule
-and wildcard rule both match, automatic generation still refuses the edge.
+and the Any -> Any default row both match, the default yields (see below).
 The decoder suite contains a synthetic zero-core bridge PCM oracle.
 
 
@@ -269,8 +279,19 @@ The decoder suite contains a synthetic zero-core bridge PCM oracle.
 
 Automatic resolution may accept multiple matching rules only when their
 complete playback payloads (all fields except source/destination ID lists)
-are identical and the selector checks pass. Conflicting rule matches remain
-unsupported; this does not establish serialized precedence.
+are identical and the selector checks pass. One more case is resolved: Wwise
+pins the Any -> Any default as the first, immovable row of the transition
+list, so when it is serialized first and other rows also match, the more
+specific rows override it (they must then agree with each other). This holds
+under either reading of serialized order; it does not establish general
+serialized precedence, and every other conflict is still rejected.
+
+Other automatic rules: sibling branches that contain no playlist, segment or
+clip (for example an action with no target) are ignored when finding the
+isolated playlist path. Playlist entries after an infinitely looping entry are
+unreachable (a playlist never leaves an infinite loop) and are dropped. A
+segment may have coincident entry and exit cues (an empty body); the next
+entry aligns there, and a repeating region still needs a positive period.
 
 Finite-pair manual fade candidates now allow source fade-out and/or
 destination fade-in, including simple clips with static attenuation or

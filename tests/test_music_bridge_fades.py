@@ -121,16 +121,16 @@ class BridgeFadeTests(unittest.TestCase):
             with patch.object(w,'probe',side_effect=probe):
                 self.assertEqual(auto.write(legacy,m)['status'],'deferred')
                 auto.register_bridge(dict(schema=2,tree=node(children=[tr])),3)
-                self.assertEqual(auto.finish(root)['counts'],{'skipped':1})
+                # The bridge row overrides the pinned Any -> Any default row.
+                self.assertEqual(auto.finish(root)['counts'],{'generated':1})
+                automatic=(root/'Track.overlap-bridge-candidate.txtp').read_text()
+                self.assertIn('3.wem',automatic)
                 registry=root/'!music-overlap-bridges.json'
                 manifest_path=root/'playlist.json'; manifest_path.write_text(json.dumps(m))
                 target=root/'Track-manual-bridge-candidate.txtp'
                 args=['wmusic_overlap',str(manifest_path),'--playlist','9','--segments','1','2',
                       '--media-dir',str(root),'--cli',str(root/'decoder'),'--output',str(target),
                       '--bridge-records',str(registry)]
-                with patch('sys.argv',args):
-                    with self.assertRaises(SystemExit): w.main()
-                self.assertFalse(target.exists())
                 with patch('sys.argv',args+['--bridge-rule-order','last-serialized']):
                     w.main()
                 recipe=target.read_text()
@@ -138,7 +138,14 @@ class BridgeFadeTests(unittest.TestCase):
                 self.assertIn('3.wem',recipe)
                 self.assertNotIn('#m0^',recipe)
                 self.assertEqual(legacy.read_text(),'legacy')
-                self.assertFalse((root/'Track.overlap-bridge-candidate.txtp').exists())
+            # Specific row first: neither row is the pinned default, refuse.
+            m['tree']['rules']=[brule(),rule()]
+            auto=a.AutoOverlap(root,root/'decoder')
+            with patch.object(w,'probe',side_effect=probe):
+                (root/'Track.overlap-bridge-candidate.txtp').unlink()
+                auto.write(legacy,m)
+                auto.register_bridge(dict(schema=2,tree=node(children=[tr])),3)
+                self.assertEqual(auto.finish(root)['counts'],{'skipped':1})
         items,records=inputs()
         r=brule(fade_out=[10,10,4])
         with self.assertRaises(ValueError):

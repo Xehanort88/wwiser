@@ -22,13 +22,16 @@ def discover(manifest, ordered_random=False, *, body=None):
     objects = overlap.scope_objects(manifest)
     p = manifest['tree']
     while p['playlist'] is None:
+        # Empty sibling branches (no playlist, segment or clip anywhere
+        # below them) play nothing and cannot affect the arrangement.
+        live = overlap.content_children(p)
         if (p['segment'] is not None or 'clip' in p
                 or (p['switch'] and not overlap.resolved_switch(p, objects))
                 or p['gain'] or (p['delay'] and not overlap.valid_action_delay(p)) or p['dynamic'] or p['event']
-                or p['loop'] not in (None, 1) or len(p['children']) != 1
+                or p['loop'] not in (None, 1) or len(live) != 1
                 or p['type'] not in ('.', 'N', 'L', 'SC')):
             raise ValueError('not an isolated deterministic playlist path')
-        p = p['children'][0]
+        p = live[0]
     candidate = False
 
     def visit(n):
@@ -51,7 +54,9 @@ def discover(manifest, ordered_random=False, *, body=None):
             seq, start = [], None
             for child in children:
                 if start is not None and body is None:
-                    raise ValueError('entries after infinite loop require a runtime trigger')
+                    # A playlist never leaves an infinite loop on its own, so
+                    # later entries are unreachable within this playlist.
+                    break
                 part, loop_at = visit(child)
                 if loop_at is not None:
                     if start is not None:
@@ -192,6 +197,15 @@ class AutoOverlap:
                 candidate = True
             if any(c.get('gain_db') for s in prepared for c in s.get('clips', [s])):
                 suffix += '-gain-candidate'
+                candidate = True
+            if any(c.get('ignored_filter') for s in segments for c in s.get('clips', [])):
+                # Low/high-pass automation is not rendered (as in legacy TXTP).
+                suffix += '-filter-candidate'
+                candidate = True
+            if any(c.get('state') or c.get('silent') for s in segments for c in s.get('clips', [])):
+                # Volume follows the default game state, as in the legacy
+                # recipe; silenced tracks are written as "?" lines.
+                suffix += '-state-candidate'
                 candidate = True
             if prepared[0].get('initial_delay'):
                 suffix += '-delay-candidate'

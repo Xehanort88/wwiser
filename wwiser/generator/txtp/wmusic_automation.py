@@ -14,6 +14,8 @@ def capture(sound):
         return None
     tracks = []
     for auto in sound.automations:
+        if auto.type in (1, 2):
+            continue  # filter automation, ignored as in legacy TXTP
         points = auto.points
         kind = {0: 'volume', 3: 'in', 4: 'out'}.get(auto.type)
         if not kind or len(points) < 2:

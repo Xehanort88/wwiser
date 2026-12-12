@@ -133,7 +133,7 @@ def plan(segments, rules, loop, loop_from, records, *, fade_model=None, last_mat
 
 def registry_data(records, manifests=()):
     """Local operational sidecar; preserve ambiguous and unsafe variants."""
-    return dict(schema=1, playlists=sorted({output.digest(m) for m in manifests}),
+    return dict(schema=1, playlists=sorted({output.manifest_digest(m) for m in manifests}),
                 bridges=[dict(bank=bank,segment=sid,variants=variants)
                          for (bank,sid),variants in sorted(records.items())])
 
@@ -143,7 +143,7 @@ def load_registry(data, manifest=None):
         raise ValueError('invalid bridge registry schema')
     if manifest is not None:
         playlists=data.get('playlists')
-        if not isinstance(playlists,list) or output.digest(manifest) not in playlists:
+        if not isinstance(playlists,list) or output.manifest_digest(manifest) not in playlists:
             raise ValueError('bridge registry does not match the captured playlist manifest')
     records={}
     for row in data['bridges']:

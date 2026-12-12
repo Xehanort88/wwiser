@@ -52,7 +52,7 @@ class BridgeTests(unittest.TestCase):
 
     def test_ambiguity_and_missing(self):
         items,records=inputs()
-        for rules,recs in (([rule(),brule()],records),([brule()],{}),
+        for rules,recs in (([brule(),rule()],records),([brule()],{}),
                            ([brule()],{(1,3):records[1,3]*2}),
                            ([brule(fade_out=[1,0,4])],records)):
             with self.assertRaises(ValueError): b.plan(items,rules,False,0,recs)

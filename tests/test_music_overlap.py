@@ -32,16 +32,34 @@ class OverlapTests(unittest.TestCase):
 
     def test_no_speculative_precedence(self):
         specific = rule((1,), (2,), pre=False)
-        for rules in ([rule(), specific], [specific, rule()]):
+        # The pinned Any -> Any default (serialized first) yields to a more
+        # specific row. No other order or tie is resolved automatically.
+        self.assertEqual(w.resolve_rule([rule(), specific], 1, 2), 1)
+        self.assertEqual(w.resolve_rule([rule(), specific], 2, 1), 0)
+        for rules in ([specific, rule()], [rule(), specific, rule((1,), (-1,))],
+                      [rule((1,), (-1,)), specific], [rule(), rule((1,), (-1,), post=False), specific]):
             with self.assertRaises(ValueError):
                 w.resolve_rule(rules, 1, 2)
+        self.assertEqual(w.resolve_rule([rule(), specific, rule((1,), (2,), pre=False)], 1, 2), 1)
+
+    def test_coincident_cues(self):
+        # An empty body (entry == exit) is valid: the next entry aligns there.
+        a, b = seg(e=60, x=60), seg(2)
+        windows = w.schedule([a, b], [rule()])
+        self.assertEqual([(s['id'], lo, hi, pad) for s, lo, hi, pad in windows[0]],
+                         [(1, 0, 120, 0), (2, 0, 120, 50)])
+        w.schedule([a, b], [rule()], True, 1)
+        with self.assertRaises(ValueError):  # zero repeating period
+            w.schedule([b, a], [rule()], True, 1)
+        with self.assertRaises(ValueError):  # nothing audible
+            w.schedule([seg(), a, seg(3)], [rule(pre=False, post=False)])
 
     def test_equivalent_matches_do_not_need_precedence(self):
         for rules in ([rule(), rule((1,), (2,))], [rule((1,), (2,)), rule()]):
             self.assertEqual(w.resolve_rule(rules, 1, 2), 0)
             self.assertEqual(w.schedule([seg(),seg(2)],rules),w.schedule([seg(),seg(2)],[rule()]))
         with self.assertRaises(ValueError):
-            w.resolve_rule([rule(),rule((1,),(2,), future_field=1)],1,2)
+            w.resolve_rule([rule((1,),(2,), future_field=1),rule()],1,2)
         with self.assertRaises(ValueError):
             w.resolve_rule([rule(selectors={'cue':42}),rule((1,),(2,),selectors={'cue':42})],1,2)
 
@@ -81,7 +99,7 @@ class OverlapTests(unittest.TestCase):
         self.assertEqual(len(windows[1]), 1)
 
     def test_invalid_timing(self):
-        for args in ([seg(e=100)], [seg(), seg(2, e=110, x=115)], [seg(rate=0), seg(2)]):
+        for args in ([seg(e=101)], [seg(), seg(2, e=110, x=115)], [seg(rate=0), seg(2)]):
             with self.assertRaises(ValueError):
                 w.schedule(args, [rule()])
         with self.assertRaises(ValueError):

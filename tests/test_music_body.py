@@ -11,8 +11,9 @@ class BodyTests(unittest.TestCase):
         body = node(type='SC', children=[leaf(2), leaf(3)], loop=0)
         m = manifest(leaf(1), node(type='SC', children=[body, leaf(4)]), leaf(5))
         saved = copy.deepcopy(m)
-        with self.assertRaisesRegex(ValueError, 'runtime trigger'):
-            auto.discover(m)
+        # Without a body option the unreachable entries after the infinite
+        # loop are dropped (a playlist never leaves an infinite loop).
+        self.assertEqual(auto.discover(m), (9, [1,2,3], 1, False))
         self.assertEqual(auto.discover(m, body='loop'), (9, [1,2,3], 1, True))
         self.assertEqual(auto.discover(m, body=2), (9, [1,2,3,2,3,4,5], None, True))
         self.assertEqual(m, saved)

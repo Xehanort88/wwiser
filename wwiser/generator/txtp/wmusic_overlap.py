@@ -16,6 +16,10 @@ from . import wmusic_timeline, wmusic_clips, wmusic_output, wmusic_curves
 ANY = 0xffffffff
 
 
+def is_default_rule(r):
+    return list(r['src']) == [-1] and list(r['dst']) == [-1]
+
+
 def resolve_rule(rules, src, dst, last_match=False):
     """Resolve direct matches only when the playback effect is unambiguous."""
     def matches(ids, value):
@@ -32,9 +36,17 @@ def resolve_rule(rules, src, dst, last_match=False):
         # Keep unknown fields in this comparison: never assume they are inert.
         def effect(r):
             return {k:v for k,v in r.items() if k not in ('src','dst')}
-        first = effect(rules[found[0]])
-        if any(effect(rules[i]) != first for i in found[1:]):
-            raise ValueError("no unique direct transition rule")
+        def same(ids):
+            return all(effect(rules[i]) == effect(rules[ids[0]]) for i in ids[1:])
+        if not same(found):
+            # Wwise pins the Any -> Any default as the first, immovable row,
+            # so any other matching row is more specific and overrides it
+            # under either reading of serialized order. Ties between the
+            # remaining rows stay ambiguous.
+            if found[0] == 0 and is_default_rule(rules[0]) and same(found[1:]):
+                found = found[1:]
+            else:
+                raise ValueError("no unique direct transition rule")
     index = found[-1] if last_match else found[0]
     r = rules[index]
     if any(r['selectors'].values()):
@@ -64,6 +76,9 @@ def capture(root, issues=(), include_segment=False, scope=None):
                  gain=c.gain, delay=c.delay, role=getattr(c, "overlap_role", None),
                  dynamic=bool(c.crossfaded or c.silenced or c.silenced_default),
                  event=bool(c.playevent), switch=c.switch_rules is not None)
+        if c.silenced_default:
+            # Legacy TXTP keeps a lone default-silenced sound audible.
+            d['silenced_default'] = True
         if getattr(c, 'switch_id', None) is not None:
             d.update(switch_id=c.switch_id, switch_target=c.switch_target,
                      switch_path=c.switch_path)
@@ -87,10 +102,16 @@ def capture(root, issues=(), include_segment=False, scope=None):
             # Only supported volume/fade automation is carried into the audition.
             if s.automations and src and src.version:
                 allowed = (0, 3, 4) if src.version >= 112 else (0, 2, 3)
+                # Legacy TXTP ignores low/high-pass filter automation
+                # (hnode_envelope ignorable_types); so does this audition.
+                filters = (1, 2) if src.version >= 112 else (1,)
+                volume = [a for a in s.automations if a.type not in filters]
+                if len(volume) != len(s.automations):
+                    d['clip']['ignored_filter'] = True
                 if all(a.type in allowed and len(a.points) >= 2
                        and all(p.interp in range(10) for p in a.points)
                        and all(p.time <= q.time for p, q in zip(a.points, a.points[1:]))
-                       for a in s.automations):
+                       for a in volume):
                     d['clip']['envelopes'] = [dict(vol1=e.vol1, vol2=e.vol2,
                         shape=e.shape, time1=e.time1, time2=e.time2)
                         for e in n.envelopelist.items()] if n.envelopelist else []
@@ -128,6 +149,18 @@ def valid_action_delay(n):
             and n['playlist'] is None and n['segment'] is None
             and n['loop'] in (None, 1) and len(n['children']) == 1
             and math.isfinite(n['delay']) and 0 <= n['delay'] <= 3200000)
+
+
+def has_content(n):
+    """Whether any playlist, segment or clip exists in this subtree."""
+    return (n['playlist'] is not None or n['segment'] is not None or 'clip' in n
+            or any(has_content(ch) for ch in n['children']))
+
+
+def content_children(n):
+    """Children that can produce audio; empty branches (for example an
+    action with no target) contribute nothing to any arrangement."""
+    return [ch for ch in n['children'] if has_content(ch)]
 
 
 def scope_objects(manifest):
@@ -171,10 +204,21 @@ def resolved_switch(n, objects):
     return bool(leaves) and all(leaf.get('uProbability') == 100 for leaf in leaves)
 
 
+# Legacy TXTP limits (wproperties clamp) and its silence threshold: a track at
+# or below -96 dB is written as a silent "?" line in the default state.
+GAIN_LIMIT = 200.0
+SILENCE_DB = -96.0
+
+
 def valid_track_attenuation(n):
+    """Track volume as legacy TXTP renders it in the default game state.
+
+    A state/RTPC-controlled (dynamic) track plays at its default volume,
+    or is silent at or below SILENCE_DB, exactly like the legacy recipe.
+    """
     return (n.get('role') == 'normal_music_track' and not n['delay']
-            and not n['dynamic'] and not n['event'] and not n['switch']
-            and math.isfinite(n['gain']) and -96 < n['gain'] <= 0)
+            and not n['event'] and not n['switch']
+            and math.isfinite(n['gain']) and -GAIN_LIMIT <= n['gain'] <= GAIN_LIMIT)
 
 
 def select(manifest, playlist, ids):
@@ -198,11 +242,12 @@ def select(manifest, playlist, ids):
         if n['playlist'] == playlist:
             yield n, bad, delay
         bad = bad or n['playlist'] is not None or n['segment'] is not None
+        live = len(content_children(n))
         # Delay is only well-defined along an isolated one-shot path.
-        if delay and (len(n['children']) != 1 or n['loop'] not in (None, 1)):
+        if delay and (live != 1 or n['loop'] not in (None, 1)):
             bad = True
         for ch in n['children']:
-            yield from locate(ch, bad, delay, isolated and len(n['children']) == 1 and n['loop'] in (None, 1) and n['type'] in ('.', 'N', 'L', 'SC'))
+            yield from locate(ch, bad, delay, isolated and live == 1 and n['loop'] in (None, 1) and n['type'] in ('.', 'N', 'L', 'SC'))
     matches = list(locate(manifest['tree']))
     if len(matches) != 1 or matches[0][1]:
         raise ValueError("playlist absent, ambiguous, or has gain/delay/state")
@@ -217,6 +262,8 @@ def select(manifest, playlist, ids):
         for ch in n['children']:
             yield from descendants(ch, bad)
     available = list(descendants(p))
+    # Recorded by the legacy writer after simplification (fake entries count).
+    lone = bool(manifest.get('legacy_single_sound'))
     known = {n['segment'] for n, _ in available}
     for rule in p['rules']:
         if any(i not in known and i not in (0, -1, ANY)
@@ -236,18 +283,27 @@ def select(manifest, playlist, ids):
                or (len(n['children']) > 1 and n['type'] != 'L')
                for n in nodes):
             raise ValueError("unsupported segment path")
-        def collect(n, gain=0):
-            if n['gain']:
-                if not valid_track_attenuation(n) or gain:
+        def collect(n, gain=0, state=False, default=False):
+            if n['gain'] or n['dynamic']:
+                if not valid_track_attenuation(n) or gain or state:
                     raise ValueError("ambiguous or unsupported track gain")
-                gain = n['gain']
+                gain, state = n['gain'], n['dynamic']
+                default = n.get('silenced_default', False)
             if 'clip' in n:
                 c = dict(n['clip'])
-                if gain:
+                if gain <= SILENCE_DB and default and lone:
+                    # wtxtp_printer.ignore_silenced: a TXTP whose only sound
+                    # is silent by default plays it, without its volume.
+                    pass
+                elif gain <= SILENCE_DB:
+                    c['silent'] = True
+                elif gain:
                     c['gain_db'] = gain
+                if state:
+                    c['state'] = True
                 yield c
             for ch in n['children']:
-                yield from collect(ch, gain)
+                yield from collect(ch, gain, state, default)
         clips = list(collect(s))
         if not clips or any(c['unsupported'] for c in clips):
             raise ValueError("unsupported or missing clip")
@@ -308,7 +364,7 @@ def _prepare_simple(segment, media):
         raise ValueError("invalid media metadata")
     t, e, x = [frames(segment[k], rate) for k in ('duration', 'entry', 'exit')]
     begin = frames(c['begin'], rate)
-    if not 0 <= e < x <= t:
+    if not 0 <= e <= x <= t or t <= 0:
         raise ValueError("invalid segment cues")
     if (begin < 0 or frames(c['play'] + c['begin'], rate) != 0
             or c['end'] > 0 or not wmusic_clips.length_matches(c, m['samples'], rate, frames)
@@ -317,8 +373,11 @@ def _prepare_simple(segment, media):
     envelopes = c.get('envelopes', [])
     if c.get('automation') and 'envelopes' not in c:
         raise ValueError("missing automation data")
-    return dict(id=segment['id'], t=t, e=e, x=x, begin=begin,
+    item = dict(id=segment['id'], t=t, e=e, x=x, begin=begin,
                 envelopes=envelopes, gain_db=c.get('gain_db', 0), **m)
+    if c.get('silent'):
+        item['silent'] = True
+    return item
 
 
 def schedule(segments, rules, loop=False, loop_from=0, allow_zero_bridge=False,
@@ -330,17 +389,20 @@ def schedule(segments, rules, loop=False, loop_from=0, allow_zero_bridge=False,
     if not segments:
         raise ValueError("empty sequence")
     for s in segments:
-        valid = 0 <= s['e'] < s['x'] <= s['t']
-        if allow_zero_bridge and s.get('_bridge'):
-            valid = 0 <= s['e'] <= s['x'] <= s['t'] and s['t'] > 0
+        # Coincident entry/exit cues (an empty body) are valid in Wwise: the
+        # next entry aligns there. A repeating region still needs a positive
+        # period and every instance a nonempty audible window (checked below).
+        valid = 0 <= s['e'] <= s['x'] <= s['t'] and s['t'] > 0
         if not valid:
             raise ValueError("invalid prepared cues")
     if len({(s['rate'], s['channels']) for s in segments}) != 1:
         raise ValueError("mixed sample rates or channel counts")
     if segments[0]['rate'] <= 0:
         raise ValueError("invalid rate")
-    if segments[0]['channels'] != 2:
-        raise ValueError("initial implementation supports stereo only")
+    # Any uniform channel layout; vgmstream layers and joins same-format
+    # entries. Mixed formats are rejected above.
+    if not 1 <= segments[0]['channels'] <= 8:
+        raise ValueError("unsupported channel count")
     # A manual audition may start without a matching explicit start rule.
     # Do not silently disregard an authored matching boundary rule.
     def matches(ids, sid):
@@ -430,8 +492,9 @@ def txtp(windows, output, loop=False):
                 raise ValueError("unsafe TXTP media name")
             envelopes = s.get('envelopes', [])
             gain = s.get('gain_db', 0)
-            if not math.isfinite(gain) or not -96 < gain <= 0:
+            if not math.isfinite(gain) or not SILENCE_DB < gain <= GAIN_LIMIT:
                 raise ValueError("unsupported track gain")
+            first_line = len(lines)
             gain_mod = ' #v %sdB' % format(gain, '.12f').rstrip('0').rstrip('.') if gain else ''
             transition = s.get('transition_fade')
             fade_in = s.get('transition_fade_in')
@@ -534,6 +597,12 @@ def txtp(windows, output, loop=False):
                 lines.append('group = -S1 #i' + wmusic_curves.command(switch, False, clock + elapsed))
                 if elapsed:
                     lines.append('group = -S1 #r %d' % elapsed)
+            if s.get('silent'):
+                # Silenced in the default game state, as in the legacy
+                # recipe: same timing, decoded as silence. Remove "?" to hear.
+                if lines[first_line].startswith(('group =', '?')):
+                    raise ValueError('invalid silent clip line')
+                lines[first_line] = '?' + lines[first_line] + '  ##silenced'
         if len(spans) > 1:
             lines.append("group = -L%d #@layer-v" % len(spans))
         if trailing:

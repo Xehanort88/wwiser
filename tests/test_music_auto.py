@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from wwiser.generator.txtp import wmusic_auto as a
+from wwiser.generator.txtp import wmusic_overlap as w
 from test_music_overlap import rule
 
 
@@ -43,8 +44,24 @@ class AutoTests(unittest.TestCase):
         with self.assertRaises(ValueError): a.discover(m)
         self.assertEqual(a.discover(m,True),(9,[1,1,1,2],1,True))
 
+    def test_entries_after_infinite_loop_are_unreachable(self):
+        # A playlist never leaves an infinite loop: later entries never play.
+        self.assertEqual(a.discover(manifest(leaf(1,0),leaf(2))), (9,[1],0,False))
+        g = node(type='SC',loop=0,children=[leaf(2),leaf(3)])
+        self.assertEqual(a.discover(manifest(leaf(1),g,leaf(4))), (9,[1,2,3],1,False))
+
+    def test_empty_sibling_branches_are_ignored(self):
+        m = manifest(leaf(1), leaf(2, 0))
+        m['tree'] = node(type='L', children=[node(), m['tree'], node(type='L', delay=5)])
+        self.assertEqual(a.discover(m), (9,[1,2],1,False))
+        rules, items = w.select(m, 9, [1, 2])
+        self.assertEqual([s['id'] for s in items], [1, 2])
+        # A second branch with content is still a parallel arrangement.
+        m['tree']['children'][0] = node(children=[node(segment=7, children=[])])
+        with self.assertRaises(ValueError): a.discover(m)
+
     def test_reject_unsupported(self):
-        for m in (manifest(leaf(1,0),leaf(2)), manifest(node(type='SS',children=[leaf(1)])),
+        for m in (manifest(node(type='SS',children=[leaf(1)])),
                   manifest(node(type='L',children=[leaf(1),leaf(2)])),
                   manifest(node(loop_range=[1,2],children=[leaf(1)]))):
             with self.assertRaises(ValueError): a.discover(m)

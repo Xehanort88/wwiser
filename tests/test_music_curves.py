@@ -43,8 +43,13 @@ class CurveTests(unittest.TestCase):
                     self.assertEqual(rules[index]['source_fade'], [10, 5, 7])
                     self.assertEqual(rules[index]['dest_fade'], [10, -5, 7])
                     self.assertEqual(rules[1-index]['src'], [-1])
-                    with self.assertRaisesRegex(ValueError, 'no unique'):
-                        w.resolve_rule(rules, 1, 2)
+                    if index == 1:
+                        # Wildcard serialized first: the pinned default
+                        # row yields to the specific row.
+                        self.assertEqual(w.resolve_rule(rules, 1, 2), 1)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'no unique'):
+                            w.resolve_rule(rules, 1, 2)
                     self.assertEqual(w.resolve_rule(rules, 1, 2, last_match=True), 1)
                     self.assertEqual(w.resolve_rule(rules, 2, 1), 1-index)
                     if index == 0:
