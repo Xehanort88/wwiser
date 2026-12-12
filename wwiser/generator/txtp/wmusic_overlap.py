@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import wmusic_timeline, wmusic_clips, wmusic_output
+from . import wmusic_timeline, wmusic_clips, wmusic_output, wmusic_curves
 
 ANY = 0xffffffff
 
@@ -381,11 +381,6 @@ def txtp(windows, output, loop=False):
             if transition or fade_in:
                 # Each transition envelope gets an independent mixer stage.
                 # The decoder otherwise coalesces full-range adjacent fades.
-                def fade_command(fade, incoming, clock):
-                    start, duration, shape = fade
-                    a,b = (0.0,1.0) if incoming else (1.0,0.0)
-                    return ' #m0^%.1f~%.1f=%s@-1~%d+%d~-1' % (
-                        a,b,shape,clock+start,duration)
                 if envelopes and s['begin']:
                     raise ValueError('automated source begin trim not validated')
                 base = '%s #i #B %d' % (name,s['begin']+end)
@@ -409,11 +404,11 @@ def txtp(windows, output, loop=False):
                         lines.append('group = -S1 #p %d' % clock)
                     trim = clock+begin-source_start
                     clock = 0
-                    mods = [fade_command(f,inc,clock) for f,inc in
+                    mods = [wmusic_curves.command(f,inc,clock) for f,inc in
                             ((fade_in,True),(transition,False)) if f]
                 else:
                     trim = s['begin']+begin
-                    mods = [fade_command(f,inc,s['begin']) for f,inc in
+                    mods = [wmusic_curves.command(f,inc,s['begin']) for f,inc in
                             ((fade_in,True),(transition,False)) if f]
                     if envelopes or gain:
                         lines.append(base + envelope_commands(envelopes) + gain_mod)
@@ -468,6 +463,7 @@ def probe(cli, path):
 
 
 def main():
+    from . import wmusic_fades
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('manifest', type=Path)
     p.add_argument('--playlist', type=int, required=True)
@@ -480,8 +476,10 @@ def main():
     p.add_argument('--loop', action='store_true')
     p.add_argument('--loop-from', type=int, default=1,
                    help='1-based first repeating segment (requires --loop)')
-    p.add_argument('--fade-offset-model', choices=('end', 'start'),
-                   help='Manual transition-fade candidate, with last-serialized-rule precedence; not runtime verified')
+    p.add_argument('--fade-offset-model', choices=wmusic_fades.OFFSET_MODELS,
+                   help='Manual last-serialized match hypothesis. Split anchors outgoing ends and incoming starts.')
+    p.add_argument('--fade-curve-model', choices=wmusic_fades.CURVE_MODELS,
+                   help='With --fade-offset-model only. Default legacy. Interpolation is a manual curve hypothesis.')
     p.add_argument('--bridge-records', type=Path,
                    help='Local !music-overlap-bridges.json from automatic overlap generation; manual candidates only')
     p.add_argument('--bridge-rule-order', choices=('last-serialized',),
@@ -497,13 +495,14 @@ def main():
         from . import wmusic_bridges
         loop_from = args.loop_from-1
         bridged = False
+        if args.fade_curve_model and not args.fade_offset_model:
+            raise ValueError('a curve model requires a manual fade-offset model')
         if args.bridge_rule_order and args.fade_offset_model:
             raise ValueError('choose either the zero-fade bridge hypothesis or a fade-offset model')
         manual_bridge = args.bridge_rule_order is not None
         if args.bridge_records and not (args.fade_offset_model or manual_bridge):
             raise ValueError('bridge records require an explicit manual candidate model')
         if args.fade_offset_model or manual_bridge:
-            from . import wmusic_fades
             suffix = '-bridge-candidate.txtp' if manual_bridge else '-fade-candidate.txtp'
             if not args.output.name.endswith(suffix):
                 raise ValueError('manual candidate requires output ending ' + suffix)
@@ -518,7 +517,8 @@ def main():
         prepared = [wmusic_bridges.prepare(s, media) for s in segments]
         if args.fade_offset_model:
             windows = wmusic_fades.schedule(prepared, rules, args.loop, args.fade_offset_model,
-                                            loop_from, allow_zero_bridge=bridged)
+                                            loop_from, allow_zero_bridge=bridged,
+                                            curve_model=args.fade_curve_model or 'legacy')
         else:
             windows = schedule(prepared, rules, args.loop, loop_from, allow_zero_bridge=bridged)
         recipe = txtp(windows, args.output, args.loop)
@@ -526,6 +526,8 @@ def main():
             recipe = '# Experimental zero-fade bridge: last serialized matching rule hypothesis; not runtime validated\n' + recipe
         if args.fade_offset_model:
             recipe = '# Experimental transition fades: %s offset hypothesis; last serialized matching rule; not runtime validated\n' % args.fade_offset_model + recipe
+            if args.fade_curve_model == 'interpolation':
+                recipe = '# Experimental interpolation curves (approximate, not runtime validated)\n' + recipe
             if bridged:
                 recipe = '# Experimental bridge fade anchors: entry/exit cue hypotheses; not runtime validated\n' + recipe
         with args.output.open('x', encoding='utf-8') as f:

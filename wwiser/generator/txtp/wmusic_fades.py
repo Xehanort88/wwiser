@@ -1,18 +1,22 @@
 """Explicit manual transition fade hypotheses, never enabled automatically."""
 from . import wmusic_overlap as w
 
-# Same approximate Wwise fade-out mapping as hnode_envelope.py.
+OFFSET_MODELS = ('end', 'start', 'split')
+CURVE_MODELS = ('legacy', 'interpolation')
+
+# Preserve the original manual candidate and hnode_envelope mappings.
 SHAPES = {0:'E', 1:'p', 2:'p', 3:'Q', 4:'T', 5:'H', 6:'P', 7:'P', 8:'L'}
 IN_SHAPES = {0:'L', 1:'P', 2:'P', 3:'H', 4:'T', 5:'Q', 6:'p', 7:'p', 8:'E'}
 
 
-def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=False):
+def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=False,
+             curve_model='legacy'):
     """Compile explicit per-occurrence fade candidates on the segment clock.
 
-    Last serialized match and both offset anchors remain manual hypotheses.
+    Last serialized match, offset anchors and curves remain manual hypotheses.
     Only direct exit/entry edges are accepted; no automatic caller uses this.
     """
-    if model not in ('start','end') or not segments:
+    if model not in OFFSET_MODELS or curve_model not in CURVE_MODELS or not segments:
         raise ValueError('invalid fade candidate model or sequence')
     if any(s.get('initial_delay') for s in segments):
         raise ValueError('fade candidate delay not validated')
@@ -31,11 +35,15 @@ def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=Fal
         ms,offset,curve = fade
         duration = w.frames(ms,s['rate'])
         anchor = s['e' if incoming else 'x'] + w.frames(offset,s['rate'])
-        start = anchor-duration if model=='end' else anchor
+        # Split treats an outgoing offset as an end and an incoming
+        # offset as a start, including each side of a transition segment.
+        end_anchor = model == 'end' or (model == 'split' and not incoming)
+        start = anchor-duration if end_anchor else anchor
         shapes = IN_SHAPES if incoming else SHAPES
-        if duration <= 0 or curve not in shapes:
+        if duration <= 0 or type(curve) is not int or curve not in shapes:
             raise ValueError('unsupported transition duration or curve')
-        return start,duration,shapes[curve]
+        shape = shapes[curve] if curve_model == 'legacy' else curve
+        return start,duration,shape
 
     def instance(s,incoming,outgoing):
         item = dict(s, incoming_rule=incoming[2] if incoming else None,

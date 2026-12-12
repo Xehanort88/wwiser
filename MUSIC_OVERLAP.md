@@ -354,3 +354,101 @@ remains rejected: its authored repeat/automation semantics are not yet
 verified. Piece and simultaneous-layer budgets still apply. Independent
 PCM oracles cover signed begin offsets, positive extension, dual fades,
 seams, seek/reset and more than 32 pieces.
+
+## Optional transition interpolation and split offsets
+
+The manual scheduler accepts two independent choices. Existing commands keep
+the same output. To audition the new curve model, add
+`--fade-curve-model interpolation` to a manual `--fade-offset-model`
+command. For example, with a schema-2 manifest and two selected segments,
+
+    python -m wwiser.generator.txtp.wmusic_overlap INPUT.txtp.overlap.json --playlist PLAYLIST_ID --segments SOURCE_ID DEST_ID --media-dir MEDIA_DIRECTORY --cli VGMSTREAM_CLI --fade-offset-model split --fade-curve-model interpolation --output audition-fade-candidate.txtp
+
+The curve option alone cannot enable fades. Output is exclusive-create.
+Replace the example IDs with a direct exit-to-entry edge. Existing bridge
+registry and loop options still apply. Automatic generation, clip automation
+and the original manual curve model (`legacy`) retain their mappings.
+
+### Decoder audit
+
+Let t be elapsed samples divided by the full fade duration. At sample zero
+the fade holds its initial gain. At duration it holds its final gain if
+audio is still present. Truncating a tail leaves the slope unchanged.
+The [pinned mixer](https://github.com/Xehanort88/vgmstream/blob/cd98dc3337de202a7bf641a3e6e718546f1ecb99/src/base/mixer_ops_fade.c)
+uses x = t for increasing ramps and x = 1 − t for decreasing ramps.
+For x ≤ 0.0001 or x ≥ 0.9999 it returns x directly, including on nonlinear
+ramps. Elsewhere the normalized decoder gains are
+
+| Letter | Gain at x |
+| --- | --- |
+| T | x |
+| Q | sin(πx/2) |
+| H | (1 − cos(πx))/2 |
+| P | 1 − (1 − x)² |
+| p | 1 − √(1 − x) |
+| E | 10^(−2.5(1 − x)) |
+| L | 1 − 10^(−2.5x) |
+
+For curve 7 the historical outgoing P gives 0.75 at midpoint. A falling
+Q gives cos(πt/2), about 0.707107 there. The distinction follows from the
+decoder's reversal of x. Uppercase P and lowercase p are distinct functions.
+
+### Interpolation hypothesis
+
+The [SDK enum](https://github.com/etodd/lasercrabs/blob/master/external/wwise/AK/SoundEngine/Common/AkTypes.h)
+identifies curves 0–8 as fade types. Constant (9) and unknown types are
+rejected on active fades. The following idealized progress functions follow
+the interpolation equations and trigonometric approximations in
+[wwiser's RTPC implementation](wwiser/generator/render/bnode_rtpc.py).
+The hypothesis applies F(t) to an incoming fade and 1 − F(t) to an outgoing
+fade. Music transitions may use different evaluation, scaling or timing in
+the sound engine. These functions provide a reproducible comparison.
+
+| ID | Name | Legacy in / out | Interpolation F(t) |
+| --- | --- | --- | --- |
+| 0 | Log3 | L / E | 1 − (1 − t)³ |
+| 1 | Sine | P / p | sin(πt/2) |
+| 2 | Log1 | P / p | t(3 − t)/2 |
+| 3 | InvSCurve | H / Q | sin(πt)/2 before halfway, 1 − sin(πt)/2 afterwards |
+| 4 | Linear | T / T | t |
+| 5 | SCurve | Q / H | (1 − cos(πt))/2 |
+| 6 | Exp1 | p / P | t(1 + t)/2 |
+| 7 | SineRecip | p / P | 1 − cos(πt/2) |
+| 8 | Exp3 | E / L | t³ |
+
+The compiler uses Q, H and products of simultaneous ramps. For complements
+and the inverse S it copies the two channels inside one floating-point mixer
+stage, combines them and restores stereo. The inverse S uses the product
+sin(πt/2) cos(πt/2) and switches branches at the first sample at or after
+halfway. No auxiliary media, new decoder or extra audio layers are needed.
+The endpoint shortcut above applies to each primitive. PCM16 groups can
+truncate intermediate samples. The [decoder tests](tests/test_music_decoder_curves.py)
+check both channels against independent functions, including the shortcut
+on a one-second ramp, shortened tails, signed offsets, raw wraps, seek,
+reset and overlapping bridge, gain and automation stages.
+
+### Rule order and fade placement
+
+For duration D and signed offset O, the following table gives the **start**
+of each envelope on its own segment clock. X is exit and E is entry.
+
+| Manual model | Outgoing | Incoming |
+| --- | --- | --- |
+| `start` | X + O | E + O |
+| `end` | X + O − D | E + O − D |
+| `split` | X + O − D | E + O |
+
+Split also applies to a bridge's own entry and exit. Equal lengths D with
+offsets +D/2 and −D/2 then coincide around sync. This explains one possible
+authoring pattern. Signed offsets and rule indices alone cannot establish
+the runtime anchors. All three modes retain the pre/post and sync guards.
+
+[Audiokinetic's authoring guide](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=168)
+describes priority in the displayed transition matrix and the Music Fade
+Editor (printed pages 159 and 162). UI order alone cannot establish which
+serialized rule wins. The manual modes use the last matching serialized rule.
+Automatic resolution still requires a unique match or equal complete effects.
+Synthetic version 134 and 135 rule bytes exercise signed fields and both
+row orders in [the parser tests](tests/test_music_curves.py). A controlled
+authoring project, its corresponding bank and measured runtime transition
+would distinguish these hypotheses.
