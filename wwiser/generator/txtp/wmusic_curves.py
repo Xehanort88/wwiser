@@ -8,12 +8,21 @@ one mixer stage, separate from gain, clip automation and the other transition.
 
 def command(fade, incoming, clock):
     """A legacy shape is a TXTP letter. An interpolation ID is an integer."""
-    offset, length, curve = fade
+    offset, length, curve, *level = fade
     start = clock + offset
     a, b = (0, 1) if incoming else (1, 0)
+    if level:
+        # A linear fade-in whose start was clipped: resume at the level the
+        # authored ramp reaches there. Only exact for a linear curve.
+        if not incoming or curve not in ('T', 4) or not 0 < level[0] < 1:
+            raise ValueError('unsupported clipped transition fade')
+        a = level[0]
+
+    def number(v):
+        return '%.1f' % v if round(v, 1) == v else repr(float(v))
 
     def ramp(channel, lo, hi, shape='T', at=start, span=length):
-        return '%d^%.1f~%.1f=%s@-1~%d+%d~-1' % (channel, lo, hi, shape, at, span)
+        return '%d^%s~%s=%s@-1~%d+%d~-1' % (channel, number(lo), number(hi), shape, at, span)
 
     if isinstance(curve, str):
         return ' #m' + ramp(0, a, b, curve)

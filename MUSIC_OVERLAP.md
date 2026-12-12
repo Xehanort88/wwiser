@@ -24,7 +24,8 @@ to the media directory. Put output and media on the same drive.
 
 The scheduler supports explicitly chosen finite sequences and single-segment
 loops and repeating multi-segment sequences with optional one-shot prefix,
-a unique direct playlist rule, exit-to-entry sync, zero transition fades,
+a unique direct playlist rule, exit-to-entry sync, zero transition fades
+(automatic mode also renders documented transition fades, see below),
 sources of equal decoded sample rate and channel count (mono or more), and one or more supported parallel clips per segment. Finite source wrapping is available as a separately labelled candidate. Supported volume/fade automation uses
 existing wwiser envelope conversion, with window trims at group level. It
 requires newly exported manifests containing the envelopes. As in legacy
@@ -96,6 +97,27 @@ Recipes using copies are labelled `-resampled-candidate` and list them in a
 leading comment. Without the option nothing is written and the playlist is
 skipped as before. Legacy TXTP of these playlists still plays the other-rate
 media sample for sample at the output rate.
+
+Transition fades: when a selected edge has an authored source fade-out or
+destination fade-in, automatic mode renders it with the offsets as the
+Wwise Help documents them ("Setting source and destination properties"):
+the fade-out offset is the time between the exit cue and the end of the
+fade-out, the fade-in offset the time between the entry cue and the
+beginning of the fade-in (the `split` model below). Rule resolution is the
+usual unique match, not the manual last-match hypothesis. A linear fade-in
+that would begin before the destination's first audible sample resumes at
+the level the authored ramp reaches there (exact for a linear curve; other
+curves are still rejected), and one that ends before any audio is dropped.
+An initial Play-action delay only moves the whole arrangement, so it is
+accepted with fades. Fade curves use the existing wwiser approximations.
+Such recipes are labelled `-fade-candidate`; arrangements whose played
+edges have no fades are unchanged.
+
+Jump selectors: "Jump to" (`eJumpToType`, `uJumpToID`) applies only when a
+transition's destination is a Music Playlist Container (Wwise Help,
+"Transitions tab and Transition category"). A playlist's own rules connect
+its segments, so these fields cannot select anything there and are ignored.
+Cue filters and source cue name matching are still rejected.
 
 Switch music tracks follow the TXTP's game-sync path like switch containers;
 a track whose game sync is unset or unknown in that path is skipped
@@ -282,7 +304,8 @@ clock before group trimming, so a sliced tail retains its original clock.
 Only simple unity-gain unautomated clips, exit/entry sync, post-exit enabled,
 and fade windows starting at or after entry and ending at or after exit are
 supported. Destination fades, bridges and complex sequences remain rejected.
-Automatic GUI generation does not enable either fade hypothesis.
+Automatic generation uses only the documented split model (see "Automatic
+generation").
 
 
 ## Real decoder CI
@@ -384,7 +407,8 @@ a positive core contributes its entry-to-exit length. A pre-only zero-core
 bridge may fade within its enabled pre-entry range; a fade cannot enable
 a disabled post-exit region. Unsupported windows are rejected.
 
-Automatic generation remains zero-fade only. When automatic overlap
+Automatic generation renders direct-rule transition fades (split model) but
+never bridge fades. When automatic overlap
 generation captures transition objects, it writes a local
 `!music-overlap-bridges.json` operational registry (including ambiguous
 or unsafe variants) beside the existing summary. Regenerate it from the

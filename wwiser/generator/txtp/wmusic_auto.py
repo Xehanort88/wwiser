@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 import subprocess
 from . import wmusic_overlap as overlap, wmusic_output as output, wmusic_bridges as bridges
-from . import wmusic_resample as resample
+from . import wmusic_resample as resample, wmusic_fades as fades
 
 LIMIT = 128
 
@@ -218,12 +218,26 @@ class AutoOverlap:
                 media, resampled = self.resampler.apply(segments, media, legacy.parent)
             media, retimed = overlap.retime_silent(segments, media)
             prepared = [bridges.prepare(s, media) for s in segments]
-            windows = overlap.schedule(prepared, rules, looping, expanded_loop,
-                                       allow_zero_bridge=bridged)
+            faded = False
+            try:
+                windows = overlap.schedule(prepared, rules, looping, expanded_loop,
+                                           allow_zero_bridge=bridged)
+            except ValueError as exc:
+                if str(exc) != 'unsupported sync, fade or bridge' or not overlap.has_fades(rules):
+                    raise
+                # Transition fades on the selected edges: documented offsets
+                # (split model), the usual unique rule resolution.
+                windows = fades.schedule(prepared, rules, looping, fades.DOCUMENTED_MODEL,
+                                         expanded_loop, allow_zero_bridge=bridged,
+                                         last_match=False, allow_delay=True, clip_linear=True)
+                faded = True
             suffix = '.overlap-ordered-audition' if candidate else '.overlap'
             if found.get('step'):
                 # Legacy TXTP always plays a step group's first child (">1").
                 suffix += '-step-candidate'
+                candidate = True
+            if faded:
+                suffix += '-fade-candidate'
                 candidate = True
             if bridged:
                 suffix += '-bridge-candidate'

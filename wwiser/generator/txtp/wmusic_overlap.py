@@ -49,9 +49,20 @@ def resolve_rule(rules, src, dst, last_match=False):
                 raise ValueError("no unique direct transition rule")
     index = found[-1] if last_match else found[0]
     r = rules[index]
-    if any(r['selectors'].values()):
+    # "Jump to" applies only when the destination object is a Music Playlist
+    # Container (Wwise Help, "Transitions tab and Transition category").
+    # These rules belong to one playlist and connect its segments, so the
+    # jump fields cannot select anything. Cue filters still apply.
+    if any(v for k, v in r['selectors'].items() if k not in JUMP_SELECTORS):
         raise ValueError("unsupported cue, jump or custom selector")
     return index
+
+
+JUMP_SELECTORS = ('dst.uJumpToID', 'dst.eJumpToType')
+
+
+def has_fades(rules):
+    return any(any(r['source_fade'][:2]) or any(r['dest_fade'][:2]) for r in rules)
 
 
 def edge(rules, src, dst):

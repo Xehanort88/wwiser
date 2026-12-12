@@ -2,6 +2,11 @@
 from . import wmusic_overlap as w
 
 OFFSET_MODELS = ('end', 'start', 'split')
+# Wwise Help, "Setting source and destination properties": the fade-out
+# offset is the time "between the exit cue and the end of the fade-out", the
+# fade-in offset the time "between the entry cue and the beginning of the
+# fade-in". That is the split model, used by automatic generation.
+DOCUMENTED_MODEL = 'split'
 CURVE_MODELS = ('legacy', 'interpolation')
 
 # Preserve the original manual candidate and hnode_envelope mappings.
@@ -10,21 +15,25 @@ IN_SHAPES = {0:'L', 1:'P', 2:'P', 3:'H', 4:'T', 5:'Q', 6:'p', 7:'p', 8:'E'}
 
 
 def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=False,
-             curve_model='legacy'):
+             curve_model='legacy', last_match=True, allow_delay=False, clip_linear=False):
     """Compile explicit per-occurrence fade candidates on the segment clock.
 
     Last serialized match, offset anchors and curves remain manual hypotheses.
-    Only direct exit/entry edges are accepted; no automatic caller uses this.
+    Only direct exit/entry edges are accepted. Automatic generation uses the
+    documented split model with allow_delay (an action delay only moves the
+    whole arrangement) and clip_linear: a linear fade-in that would start
+    before the destination's first audible sample resumes at the level the
+    authored ramp reaches there.
     """
     if model not in OFFSET_MODELS or curve_model not in CURVE_MODELS or not segments:
         raise ValueError('invalid fade candidate model or sequence')
-    if any(s.get('initial_delay') for s in segments):
+    if not allow_delay and any(s.get('initial_delay') for s in segments):
         raise ValueError('fade candidate delay not validated')
     found_fade = False
 
     def resolve(src,dst):
         nonlocal found_fade
-        index = w.resolve_rule(rules,src,dst,last_match=True)
+        index = w.resolve_rule(rules,src,dst,last_match=last_match)
         r = rules[index]
         if r['sync'] != 7 or r['entry'] != 0 or r['bridge']:
             raise ValueError('only direct exit/entry transitions supported')
@@ -61,9 +70,18 @@ def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=Fal
             if any(fade[:2]):
                 start,duration,shape = envelope(s,fade,True)
                 begin = 0 if incoming[1] else s['e']
-                if start < begin or start+duration > (enabled_end if bridge else s['t']):
+                level = None
+                if clip_linear and fade[2] == 4 and start < begin:
+                    cut = begin-start
+                    level = cut/duration if cut < duration else 1
+                    start,duration = begin,duration-cut
+                if level == 1:
+                    pass  # the authored fade ended before any audio
+                elif start < begin or start+duration > (enabled_end if bridge else s['t']):
                     raise ValueError('unsupported destination fade window')
-                item['transition_fade_in'] = start,duration,shape
+                else:
+                    item['transition_fade_in'] = ((start,duration,shape) if level is None
+                                                  else (start,duration,shape,level))
         if outgoing:
             r = rules[outgoing[2]]
             fade = r['source_fade']
