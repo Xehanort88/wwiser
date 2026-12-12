@@ -60,8 +60,53 @@ class AutoTests(unittest.TestCase):
         m['tree']['children'][0] = node(children=[node(segment=7, children=[])])
         with self.assertRaises(ValueError): a.discover(m)
 
+    def test_sequence_step_groups(self):
+        # One child per play of the group, each loop is a play.
+        once = node(type='SS',loop=1,children=[leaf(2),leaf(3)])
+        self.assertEqual(a.discover(manifest(leaf(1),once,leaf(4,0))),(9,[1,2,4],2,False))
+        twice = node(type='SS',loop=3,children=[leaf(2),leaf(3)])
+        self.assertEqual(a.discover(manifest(twice)),(9,[2,3,2],None,False))
+        cycle = node(type='SS',loop=0,children=[leaf(2),leaf(3),leaf(4)])
+        self.assertEqual(a.discover(manifest(leaf(1),cycle)),(9,[1,2,3,4],1,False))
+        # The position is kept between plays of the parent, so the period
+        # of an infinite parent covers every child of the step group.
+        inner = node(type='SS',loop=1,children=[leaf(2),leaf(3)])
+        outer = node(type='SC',loop=0,children=[leaf(1),inner])
+        self.assertEqual(a.discover(manifest(outer)),(9,[1,2,1,3],0,False))
+        # An infinitely looping child traps the step group.
+        trap = node(type='SS',loop=0,children=[leaf(2,0),leaf(3)])
+        with self.assertRaises(ValueError): a.discover(manifest(trap))
+        trap = node(type='SS',loop=1,children=[leaf(2,0),leaf(3)])
+        self.assertEqual(a.discover(manifest(leaf(1),trap)),(9,[1,2],1,False))
+
+    def test_step_choice_report(self):
+        def step(*kids):
+            found={}; a.discover(manifest(*kids),report=found); return found.get('step',False)
+        self.assertTrue(step(leaf(1),node(type='SS',loop=0,children=[leaf(2),leaf(3)])))
+        self.assertFalse(step(leaf(1),node(type='SS',loop=0,children=[leaf(2)])))
+        # A step group after an infinite loop is never reached.
+        self.assertFalse(step(leaf(1,0),node(type='SS',loop=1,children=[leaf(2),leaf(3)])))
+
+    def test_empty_playlist_items_play_nothing(self):
+        empty = node(loop=1, playlist_item=5)
+        g = node(type='RS',loop=1,children=[leaf(2),empty])
+        loop = node(type='SC',loop=0,children=[leaf(1),g])
+        self.assertEqual(a.discover(manifest(loop),True),(9,[1,2,1],0,True))
+        self.assertEqual(a.discover(manifest(leaf(1),empty,leaf(2,0))),(9,[1,2],1,False))
+        for m in (manifest(empty), manifest(leaf(1), node(type='SC',loop=0,children=[empty]))):
+            with self.assertRaises(ValueError): a.discover(m)
+        # Without the playlist item marker an empty node is still refused.
+        with self.assertRaises(ValueError): a.discover(manifest(leaf(1),node(loop=1),leaf(2,0)))
+
+    def test_random_step_needs_ordered_audition(self):
+        g = node(type='RS',loop=0,children=[leaf(2),leaf(3)])
+        with self.assertRaises(ValueError): a.discover(manifest(leaf(1),g))
+        self.assertEqual(a.discover(manifest(leaf(1),g),True),(9,[1,2,3],1,True))
+        g = node(type='RS',loop=1,children=[leaf(2),leaf(3)])
+        self.assertEqual(a.discover(manifest(g,leaf(4,0)),True),(9,[2,4],1,True))
+
     def test_reject_unsupported(self):
-        for m in (manifest(node(type='SS',children=[leaf(1)])),
+        for m in (manifest(node(type='SS',children=[])),
                   manifest(node(type='L',children=[leaf(1),leaf(2)])),
                   manifest(node(loop_range=[1,2],children=[leaf(1)]))):
             with self.assertRaises(ValueError): a.discover(m)

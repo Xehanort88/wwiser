@@ -8,13 +8,14 @@ from . import wmusic_overlap as overlap, wmusic_output as output, wmusic_bridges
 LIMIT = 128
 
 
-def discover(manifest, ordered_random=False, *, body=None):
+def discover(manifest, ordered_random=False, *, body=None, report=None):
     """One isolated playlist, explicit finite repetitions, terminal infinite loop.
 
     Continuous random groups may be auditioned in authored list order only
     with explicit permission. This is not a simulation of Wwise randomisation.
     Manual body='loop' keeps the intro and one repeating region. A positive
     count expands that region before the remaining same-playlist entries.
+    A given report dict gets step=True when a step group chose among children.
     """
     if body is not None and body != 'loop' and (type(body) is not int or not 1 <= body <= LIMIT):
         raise ValueError('body must be loop or a positive count within the entry budget')
@@ -33,6 +34,37 @@ def discover(manifest, ordered_random=False, *, body=None):
             raise ValueError('not an isolated deterministic playlist path')
         p = live[0]
     candidate = False
+    # Step groups play one child per play of the group (each loop is a
+    # play) and remember their position: sequence step walks the authored
+    # order; random step is auditioned the same way only when allowed.
+    steps = {}
+
+    def play(n):
+        """One play of n: its entries and an optional infinite region."""
+        if n['segment'] is not None:
+            return [n['segment']], None
+        children = n['children']
+        if n['type'] in ('SS', 'RS'):
+            if len(children) > 1 and report is not None:
+                report['step'] = True
+            at = steps.get(id(n), 0)
+            steps[id(n)] = (at + 1) % len(children)
+            children = [children[at]]
+        seq, start = [], None
+        for child in children:
+            if start is not None and body is None:
+                # A playlist never leaves an infinite loop on its own, so
+                # later entries are unreachable within this playlist.
+                break
+            part, loop_at = visit(child)
+            if loop_at is not None:
+                if start is not None:
+                    raise ValueError('multiple infinite regions require a runtime trigger')
+                start = (len(seq) + loop_at[0], len(seq) + loop_at[1])
+            seq.extend(part)
+            if len(seq) > LIMIT:
+                raise ValueError('arrangement entry budget exceeded')
+        return seq, start
 
     def visit(n):
         nonlocal candidate
@@ -40,46 +72,45 @@ def discover(manifest, ordered_random=False, *, body=None):
                 or n['gain'] or n['delay'] or n['dynamic'] or n['event']
                 or any(n.get('loop_range', ()))):
             raise ValueError('unsupported playlist scope, property or loop variation')
-        if n['segment'] is not None:
-            seq, start = [n['segment']], None
-        else:
+        if (n['segment'] is None and not n['children'] and n['type'] == 'N'
+                and n.get('playlist_item') is not None):
+            # A playlist item without a segment (ID 0) plays nothing.
+            return [], None
+        if n['segment'] is None:
             kind = n['type']
-            children = n['children']
-            if kind == 'RC' and ordered_random:
+            if kind in ('RC', 'RS') and ordered_random:
                 candidate = True
-            elif kind not in ('N', 'SC', '.', 'L'):
+            elif kind not in ('N', 'SC', '.', 'L', 'SS'):
                 raise ValueError('random or step playlist is not deterministic')
-            if kind in ('N', '.', 'L') and len(children) != 1:
+            if kind in ('N', '.', 'L') and len(n['children']) != 1 or not n['children']:
                 raise ValueError('parallel, empty or ambiguous wrapper')
-            seq, start = [], None
-            for child in children:
-                if start is not None and body is None:
-                    # A playlist never leaves an infinite loop on its own, so
-                    # later entries are unreachable within this playlist.
-                    break
-                part, loop_at = visit(child)
-                if loop_at is not None:
-                    if start is not None:
-                        raise ValueError('multiple infinite regions require a runtime trigger')
-                    start = (len(seq) + loop_at[0], len(seq) + loop_at[1])
-                seq.extend(part)
-                if len(seq) > LIMIT:
-                    raise ValueError('arrangement entry budget exceeded')
         count = n['loop']
         if count is None:
             count = 1
         if not isinstance(count, int) or not 0 <= count <= LIMIT:
             raise ValueError('invalid or excessive loop count')
-        if count != 1 and start is not None:
-            raise ValueError('nested repetition around an infinite loop')
-        if count == 0:
-            start = (0, len(seq))
-        elif len(seq) * count > LIMIT:
-            raise ValueError('arrangement entry budget exceeded')
-        else:
-            seq *= count
-        if not seq:
+        seq, start, seen = [], None, {}
+        for _ in range(count or LIMIT + 1):
+            if count == 0:
+                # Infinite: repeat plays until every step position (and so
+                # every later play) repeats the start of an earlier play.
+                state = tuple(sorted(i for i in steps.items() if i[1]))
+                if state in seen:
+                    start = (seen[state], len(seq))
+                    break
+                seen[state] = len(seq)
+            part, loop_at = play(n)
+            if loop_at is not None:
+                if count != 1:
+                    raise ValueError('nested repetition around an infinite loop')
+                start = loop_at
+            seq.extend(part)
+            if len(seq) > LIMIT:
+                raise ValueError('arrangement entry budget exceeded')
+        if not seq and n is p:
             raise ValueError('empty arrangement')
+        if start is not None and start[0] == start[1]:
+            raise ValueError('infinite loop of empty playlist items')
         return seq, start
 
     ids, region = visit(p)
@@ -168,7 +199,8 @@ class AutoOverlap:
     def generate(self, legacy, manifest):
         legacy = Path(legacy)
         try:
-            pid, ids, loop_from, candidate = discover(manifest, self.ordered_random)
+            found = {}
+            pid, ids, loop_from, candidate = discover(manifest, self.ordered_random, report=found)
             if len(ids) == 1 and loop_from is None:
                 raise ValueError("single finite segment has no transition")
             rules, segments = overlap.select(manifest, pid, ids)
@@ -183,6 +215,10 @@ class AutoOverlap:
             windows = overlap.schedule(prepared, rules, looping, expanded_loop,
                                        allow_zero_bridge=bridged)
             suffix = '.overlap-ordered-audition' if candidate else '.overlap'
+            if found.get('step'):
+                # Legacy TXTP always plays a step group's first child (">1").
+                suffix += '-step-candidate'
+                candidate = True
             if bridged:
                 suffix += '-bridge-candidate'
                 candidate = True

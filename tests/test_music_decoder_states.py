@@ -10,7 +10,8 @@ import wave
 from test_music_decoder import CLI, RATE, write_pcm, read_pcm
 from test_music_overlap import rule
 from test_music_clips import clip, segment
-from wwiser.generator.txtp import wmusic_overlap as w
+from wwiser.generator.txtp import wmusic_overlap as w, wmusic_auto as auto
+from test_music_auto import node, leaf, manifest
 
 
 def write_mono(path, samples):
@@ -121,6 +122,21 @@ class StatePCMTests(unittest.TestCase):
                     v = [a+b for a, b in zip(v, self.other[p-o])]
             expected.append(tuple(v))
         self.assertGreaterEqual(len(actual), 96)
+        self.assertEqual(actual, expected)
+
+    def test_looping_sequence_step_alternates_children(self):
+        # An infinitely looping sequence-step group plays its next child on
+        # every loop: 1, 2, 1, 2 ... each layering the previous post-exit.
+        steps = node(type='SS', loop=0, children=[leaf(1), leaf(2)])
+        _, ids, loop_from, candidate = auto.discover(manifest(steps))
+        self.assertEqual((ids, loop_from, candidate), ([1, 2], 0, False))
+        segs = {i: segment(clip(i, duration=2), id=i, duration=2, entry=.5, exit=1.5) for i in (1, 2)}
+        windows = w.schedule([w.prepare(segs[i], self.info) for i in ids], [rule()], True, loop_from)
+        actual, _ = self.render(windows, 'steps')
+        media = (self.raw, self.other)
+        expected = [tuple(sum(media[k % 2][p-48*k][ch] for k in range(p//48 + 1) if p-48*k < 96)
+                          for ch in range(2)) for p in range(len(actual))]
+        self.assertGreaterEqual(len(actual), 144)
         self.assertEqual(actual, expected)
 
 

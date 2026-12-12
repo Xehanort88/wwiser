@@ -385,8 +385,8 @@ class RN_CAkMusicSegment(RN_CAkHircNode):
 class RN_CAkMusicTrack(RN_CAkHircNode):
 
     def _render_txtp(self, bnode, txtp):
-        if bnode.type != 0:
-            txtp.mark_overlap_issue("state/random/step-dependent music track %s" % bnode.sid)
+        if bnode.type in (1, 2):
+            txtp.mark_overlap_issue("%s music track %s" % ('random' if bnode.type == 1 else 'sequence-step', bnode.sid))
         if not bnode.subtracks: #empty / no clips
             txtp.mark_overlap_issue("music track %s has no rendered clips" % bnode.sid)
             return
@@ -434,9 +434,10 @@ class RN_CAkMusicTrack(RN_CAkHircNode):
 
             # get current gamesync
             gvalue = ws.gsparams.current(gtype, gname)
-            if gvalue is None:
-                return
-            if not gvalue in bnode.gvalue_indexes:
+            if gvalue is None or not gvalue in bnode.gvalue_indexes:
+                # Fixed by the TXTP's gamesync path like a switch container;
+                # only an unset or unknown value leaves the layer undecided.
+                txtp.mark_overlap_issue("unresolved switch music track %s" % bnode.sid)
                 return
             indexes = bnode.gvalue_indexes[gvalue]
             ngvalue = bnode.gvalue_names[gvalue]

@@ -59,14 +59,32 @@ Or use the CLI:
 An optional `--overlap-media-map` takes a local JSON object mapping IDs to
 relative media filenames. Duplicate numeric files are rejected unless mapped.
 An explicit `--overlap-ordered-random` (also available in the GUI) permits
-fixed-order continuous-random auditions, not authentic shuffle simulation.
+fixed-order continuous-random and step-random auditions, not authentic
+shuffle simulation.
+
+Step groups play one child each time the group plays, and every loop of the
+group is a play. A sequence-step group therefore walks its children in
+authored order (looping forever it cycles through all of them), and keeps its
+position when a parent plays it again; an infinite parent loop repeats once
+every step position is back where it started. A random-step group is
+auditioned the same way only with `--overlap-ordered-random`. Legacy TXTP
+always plays a step group's first child (`>1`), or plays all children in
+order when the group loops forever, so recipes where a step group chose
+among several children are labelled `-step-candidate`. A playlist item
+without a segment (ID 0) plays nothing.
+
+Switch music tracks follow the TXTP's game-sync path like switch containers;
+a track whose game sync is unset or unknown in that path is skipped
+("unresolved switch music track"). Random and sequence-step music tracks
+are still skipped.
 
 Generated siblings are `.overlap.txtp` or
 `.overlap-ordered-audition.txtp`. Each attempted playlist gets a
 `.txtp.overlap-result.json` describing success or fallback. Existing
 overlap recipes are never overwritten. Standard TXTP and metadata are retained.
 Single finite segments without transitions, gain/delay/state, ambiguous or
-parallel playlists, unresolved switch ancestry, step selection, variable
+parallel playlists, unresolved switch ancestry, random selection without
+`--overlap-ordered-random`, variable
 loop counts, entries after an infinite loop, and unsupported rule/media types
 are skipped. Select a playlist directly when the event tree contains multiple
 branches. A best-match switch above the playlist is accepted when the TXTP
@@ -90,7 +108,7 @@ The same automatic GUI option can now schedule parallel clips with independent
 source trims and staggered positions, including multiple active clips across
 loop seams. Segment-local coordinates are converted to media-local coordinates
 before padding/mixing. Trailing silence and silent windows in nonempty recipes
-are preserved. Sequential/step/random track selection, unsupported automation,
+are preserved. Random/sequence-step track selection, unsupported automation,
 incompatible rates/channels, and automation on repeated pieces that also
 need a positive begin trim remain unsupported. See finite source-wrap candidates below for repeat restrictions.
 The expanded layer budget is 32 simultaneously active layers.
