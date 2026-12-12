@@ -268,7 +268,7 @@ def _prepare_simple(segment, media):
     if not 0 <= e < x <= t:
         raise ValueError("invalid segment cues")
     if (begin < 0 or frames(c['play'] + c['begin'], rate) != 0
-            or c['end'] > 0 or abs(frames(c['duration'], rate) - m['samples']) > 1
+            or c['end'] > 0 or not wmusic_clips.length_matches(c, m['samples'], rate, frames)
             or begin + t > min(m['samples'], frames(c['duration'] + c['end'], rate))):
         raise ValueError("unsupported clip trim, duration or repetition")
     envelopes = c.get('envelopes', [])

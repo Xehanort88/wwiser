@@ -87,3 +87,29 @@ class ClipTests(unittest.TestCase):
     def test_expanded_layer_budget(self):
         s = w.prepare(segment(*[clip(1)]*33),{1:media(1)})
         with self.assertRaises(ValueError): w.txtp(w.schedule([s],[rule()]),'out.txtp')
+
+    def test_trimmed_clip_tolerates_small_length_difference(self):
+        # Authored length 100, decoded media 97: the end trim stops at 80,
+        # inside the decoded media, so the difference is never played.
+        for clips in ((clip(1, end=-20),), (clip(1, end=-20), clip(2, end=-20))):
+            s = w.prepare(segment(*clips, duration=80, exit=70),
+                          {1: media(1, 97), 2: media(2, 97)})
+            self.assertEqual(s['t'], 80)
+        s = w.prepare(segment(clip(1, end=-20), duration=80, exit=70), {1: media(1, 97)})
+        spans, trailing = c.expand(w.schedule([s], [rule()])[0])
+        self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans], [(0, 80, 0)])  # whole trimmed clip, inside the 97 decoded samples
+        self.assertEqual(trailing, 0)
+
+    def test_length_difference_still_rejected_when_reachable_or_large(self):
+        bad = (
+            (clip(1), 97),             # no end trim: would play into the missing tail
+            (clip(1, end=-2), 97),     # trimmed end 98 lies past decoded media
+            (clip(1, end=-20), 85),    # difference 15 exceeds the 10 ms tolerance
+            (clip(1, end=1), 97),      # repeated clips still need an exact length
+        )
+        for item, samples in bad:
+            with self.assertRaises(ValueError):
+                w.prepare(segment(item, duration=80, exit=70), {1: media(1, samples)})
+            with self.assertRaises(ValueError):
+                w.prepare(segment(item, clip(2), duration=80, exit=70),
+                          {1: media(1, samples), 2: media(2)})

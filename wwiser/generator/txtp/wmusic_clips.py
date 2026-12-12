@@ -4,6 +4,21 @@ from . import wmusic_automation
 
 MAX_PIECES = 512
 
+# Banks store the authored source length, which can differ slightly from the
+# decoded media (for example after resampling and codec block alignment).
+# A non-repeating clip whose end trim stops inside the decoded media never
+# reaches that tail, so a small difference is tolerated there. Larger
+# differences still suggest the wrong media and are rejected.
+TRIMMED_LENGTH_TOLERANCE_SECONDS = 0.01
+
+
+def length_matches(clip, samples, rate, frames):
+    mismatch = abs(frames(clip['duration'], rate) - samples)
+    if mismatch <= 1:
+        return True
+    return (clip['end'] < 0 and mismatch <= rate * TRIMMED_LENGTH_TOLERANCE_SECONDS
+            and frames(clip['duration'] + clip['end'], rate) <= samples)
+
 
 def prepare(segment, media, frames, media_key=lambda c: c['media']):
     clips = segment['clips']
@@ -25,8 +40,11 @@ def prepare(segment, media, frames, media_key=lambda c: c['media']):
         samples = m['samples']
         repeated = source_start < 0 or frames(c['end'], rate) > 0
         source_end = declared_end if repeated else min(samples, declared_end)
-        mismatch = abs(frames(c['duration'], rate) - samples)
-        if (samples <= 0 or start < 0 or mismatch > (0 if repeated else 1)
+        if repeated:
+            length_ok = frames(c['duration'], rate) == samples
+        else:
+            length_ok = length_matches(c, samples, rate, frames)
+        if (samples <= 0 or start < 0 or not length_ok
                 or source_start >= source_end):
             raise ValueError('unsupported clip trim, duration or repetition')
         env = c.get('envelopes', [])
