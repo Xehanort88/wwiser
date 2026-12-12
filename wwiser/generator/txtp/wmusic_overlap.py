@@ -179,13 +179,28 @@ def scope_objects(manifest):
     return {(o.get('bank'), o.get('id')): o for o in scope.get('objects', [])}
 
 
-def _target_leaves(nodes, target):
-    for node in nodes or ():
-        children = node.get('pNodes')
-        if children:
-            yield from _target_leaves(children, target)
-        elif node.get('audioNodeId') == target:
-            yield node
+def _path_leaf(switch, path):
+    """The decision-tree leaf the recorded game-sync path selects, or None.
+
+    Every level must name the switch's argument group in order and match
+    exactly one key at that depth; the leaf must have no further levels.
+    """
+    args = (switch.get('Arguments') or {}).get('pArguments') or []
+    tree = switch.get('AkDecisionTree') or {}
+    roots = tree.get('pNodes') or []
+    if (not args or len(path) != len(args) or switch.get('uTreeDepth') != len(args)
+            or len(roots) != 1):
+        return None
+    node = roots[0]
+    for step, arg in zip(path, args):
+        if (not isinstance(step, (list, tuple)) or len(step) != 3
+                or (step[0], step[1]) != (arg.get('eGroupType'), arg.get('ulGroup'))):
+            return None
+        found = [n for n in node.get('pNodes') or () if n.get('key') == step[2]]
+        if len(found) != 1:
+            return None
+        node = found[0]
+    return None if node.get('pNodes') else node
 
 
 def resolved_switch(n, objects):
@@ -201,7 +216,10 @@ def resolved_switch(n, objects):
         return False
     child = n['children'][0]
     target = n.get('switch_target')
+    # Bank-qualified identity: the rendered child must come from the
+    # switch's own bank, so its ID cannot name another bank's object.
     if (target is None or target not in (child['playlist'], child['segment'])
+            or child.get('bank') != n['bank']
             or n['playlist'] is not None or n['segment'] is not None or 'clip' in n
             or n['gain'] or n['delay'] or n['dynamic'] or n['event']
             or n['loop'] not in (None, 1)):
@@ -210,9 +228,10 @@ def resolved_switch(n, objects):
     sw = obj.get('switch')
     if not isinstance(sw, dict) or sw.get('uMode') != 0:
         return False  # missing scope, legacy associations or weighted mode
-    tree = sw.get('AkDecisionTree') or {}
-    leaves = list(_target_leaves(tree.get('pNodes'), target))
-    return bool(leaves) and all(leaf.get('uProbability') == 100 for leaf in leaves)
+    # The recorded path itself must lead to this target, not merely some
+    # other branch of the tree.
+    leaf = _path_leaf(sw, n['switch_path'])
+    return bool(leaf) and leaf.get('audioNodeId') == target and leaf.get('uProbability') == 100
 
 
 # Legacy TXTP limits (wproperties clamp) and its silence threshold: a track at

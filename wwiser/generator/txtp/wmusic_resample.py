@@ -11,7 +11,9 @@ that this module did not write are never replaced.
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 from . import wmusic_overlap as overlap, wmusic_output as output
 
 FOLDER = 'overlap-resampled'
@@ -76,8 +78,11 @@ class Resampler:
                 self.done[cache] = info
                 return info
         folder.mkdir(exist_ok=True)
-        decoded = folder / (name + '.decoded.tmp.wav')
-        part = folder / (name + '.part.wav')
+        # Intermediate files live in a new private directory created here,
+        # so cleanup can never touch a file this run did not create.
+        work = Path(tempfile.mkdtemp(prefix='.resample-', dir=folder))
+        decoded = work / 'decoded.wav'
+        part = work / 'part.wav'
         try:
             self.run([str(self.decoder), '-i', '-o', str(decoded), str(src)])
             got = overlap.probe(self.decoder, decoded)
@@ -89,11 +94,7 @@ class Resampler:
             os.replace(part, wav)
             meta.write_text(json.dumps(key, sort_keys=True, indent=1) + '\n', encoding='utf-8')
         finally:
-            for p in (decoded, part):
-                try:
-                    p.unlink()
-                except FileNotFoundError:
-                    pass
+            shutil.rmtree(work, ignore_errors=True)
         info = self.check(wav, m, target, expected)
         self.done[cache] = info
         return info

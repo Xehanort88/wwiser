@@ -23,8 +23,10 @@ def objects(mode=0, probability=100, target=200):
     tree = dict(pNodes=[dict(key=0, pNodes=[
         dict(key=7, audioNodeId=target, uProbability=probability),
         dict(key=8, audioNodeId=201, uProbability=100)])])
+    args = dict(pArguments=[dict(ulGroup=88, eGroupType=0)])
     return {(17, 100): dict(bank=17, id=100,
-                            switch=dict(uMode=mode, AkDecisionTree=tree))}
+                            switch=dict(uMode=mode, AkDecisionTree=tree,
+                                        Arguments=args, uTreeDepth=1))}
 
 
 class ResolvedSwitchTests(unittest.TestCase):
@@ -45,6 +47,13 @@ class ResolvedSwitchTests(unittest.TestCase):
             (switch(playlist()), objects(mode=1)),               # weighted/random mode
             (switch(playlist()), objects(probability=75)),       # weighted branch
             (switch(playlist()), objects(target=999)),           # target absent from tree
+            # Recorded path leads to the other branch (201), not the target.
+            (switch(playlist(), switch_path=[[0, 88, 8]]), objects()),
+            (switch(playlist(), switch_path=[[0, 99, 7]]), objects()),  # other group
+            (switch(playlist(), switch_path=[[1, 88, 7]]), objects()),  # state, not switch
+            (switch(playlist(), switch_path=[[0, 88, 7], [0, 89, 1]]), objects()),
+            # Child rendered from another bank than its switch.
+            (switch(dict(playlist(), bank=18)), objects()),
         )
         for node, objs in cases:
             with self.subTest(node={k: node[k] for k in ('switch_path', 'switch_target', 'gain', 'delay', 'dynamic')},

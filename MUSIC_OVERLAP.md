@@ -134,8 +134,10 @@ parallel playlists, unresolved switch ancestry, random selection without
 loop counts, entries after an infinite loop, and unsupported rule/media types
 are skipped. Select a playlist directly when the event tree contains multiple
 branches. A best-match switch above the playlist is accepted when the TXTP
-renders exactly one branch, that branch is the recorded switch target and its
-decision-tree leaf has 100% probability: the branch cannot change while the
+renders exactly one branch from the switch's own bank, that branch is the
+recorded switch target, the recorded game-sync path (each argument group in
+order, one exact key per level) leads to that leaf in the decision tree, and
+the leaf has 100% probability: the branch cannot change while the
 arrangement plays, so the switch's own transition rules never apply. Weighted
 or random switches, switches with properties and switches inside the
 playlist are still rejected.

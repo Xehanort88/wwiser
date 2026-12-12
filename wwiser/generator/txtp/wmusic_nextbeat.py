@@ -274,6 +274,8 @@ def _repeat_spans(source, dest, rule, model, overlap, sync, start, duration, cur
     if overlap not in ('tails', 'live', 'running') or model not in ('start', 'end'):
         raise ValueError('choose repeat fade placement and overlap hypotheses')
     period = source['x'] - source['e']
+    if period <= 0:
+        raise ValueError('source entry and exit cues coincide: no musical period')
     stop = start + duration
     # live/tails freeze the set of voices just before sync. running also
     # schedules repeats during the outgoing switch fade. Endpoints exclusive.
@@ -344,6 +346,10 @@ def plan(segments, media, fade, meter, request, delay, clock, model, *,
     rate = source['rate']
     repeat = segments[0].get('repeat_rule')
     period = source['x'] - source['e']
+    if period <= 0:
+        # Coincident entry and exit cues: no musical period to count beats
+        # or repeats in (iterations below divide by it).
+        raise ValueError('source entry and exit cues coincide: no musical period')
     if repeat is None:
         if any(v is not None for v in (beat_phase, repeat_fade_model, overlap_model)):
             raise ValueError('repeat hypotheses require an explicit playlist repeat rule index')

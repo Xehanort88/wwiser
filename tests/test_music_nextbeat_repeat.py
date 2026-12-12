@@ -150,6 +150,10 @@ class RepeatTests(unittest.TestCase):
         self.assertEqual(self.plan(self.capture(duration=650))[1]['frames'], 62400)
         with self.assertRaisesRegex(ValueError, 'covers'):
             self.plan(self.capture(duration=651))
+        # Coincident entry and exit cues: refused, never a division by zero.
+        for phase in ('continuous', 'restart'):
+            with self.assertRaisesRegex(ValueError, 'no musical period'):
+                self.plan(self.capture(entry=300., exit_ms=300.), phase=phase)
         for bad in (dict(rate=44100), dict(channels=1)):
             self.media[17, 56].update(bad)
             with self.assertRaises(ValueError):

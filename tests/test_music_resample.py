@@ -78,6 +78,22 @@ class ResamplePCMTests(unittest.TestCase):
             self.tool.copy(src, 48000, self.out)
         self.assertEqual(foreign.read_bytes(), b'user file')
 
+    def test_failure_cleanup_keeps_unrelated_files(self):
+        # Files named like the old fixed intermediates must survive a
+        # failed run; only the run's own private directory is removed.
+        src = self.slow()
+        folder = self.out / r.FOLDER
+        folder.mkdir()
+        names = ['3.wav.48000.wav.decoded.tmp.wav', '3.wav.48000.wav.part.wav', 'other.wav']
+        for n in names:
+            (folder / n).write_bytes(b'user file')
+        broken = r.Resampler(FFMPEG, CLI)
+        broken.decoder = self.root / 'missing-decoder.exe'
+        with self.assertRaisesRegex(ValueError, 'resampling failed'):
+            broken.copy(src, 48000, self.out)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(names))
+        self.assertTrue(all((folder / n).read_bytes() == b'user file' for n in names))
+
     def test_resampled_segment_in_recipe(self):
         # 48 kHz segment, then a 44.1 kHz one (2 ms each, entry 0.5,
         # exit 1.5 ms): the second starts at 48 with the resampled audio.

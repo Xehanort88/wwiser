@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - experimental/music-overlap-hardened
+      - fix/clip-duration-tolerance
   workflow_dispatch:
 
 permissions:
@@ -71,3 +72,10 @@ jobs:
         run: |
           export VGMSTREAM_CLI="$PWD/decoder-build/cli/vgmstream-cli"
           python -m unittest discover -s tests -p 'test_music_decoder*.py' -v
+      - name: Resampled copies (ffmpeg from the runner image)
+        shell: bash
+        run: |
+          export VGMSTREAM_CLI="$PWD/decoder-build/cli/vgmstream-cli"
+          export FFMPEG="$(command -v ffmpeg)"
+          test -n "$FFMPEG"
+          python -m unittest discover -s tests -p 'test_music_resample.py' -v
