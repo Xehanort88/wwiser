@@ -23,6 +23,10 @@ class NodeConfig(object):
         self.playlist_id = None
         self.bank_id = None
         self.switch_rules = None
+        self.switch_id = None
+        self.switch_target = None
+        self.switch_path = None
+        self.playlist_item = None
         self.loop_range = ()
         self.duration = None
         self.entry = None

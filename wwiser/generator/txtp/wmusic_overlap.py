@@ -52,7 +52,7 @@ def edge(rules, src, dst):
     return bool(r['post']), bool(r['pre'])
 
 
-def capture(root, issues=(), include_segment=False):
+def capture(root, issues=(), include_segment=False, scope=None):
     """Snapshot authored tree before simplification. Never mutate it."""
     from ..render.bnode_rules import rule_data
     from . import wmusic_automation
@@ -64,6 +64,11 @@ def capture(root, issues=(), include_segment=False):
                  gain=c.gain, delay=c.delay, role=getattr(c, "overlap_role", None),
                  dynamic=bool(c.crossfaded or c.silenced or c.silenced_default),
                  event=bool(c.playevent), switch=c.switch_rules is not None)
+        if getattr(c, 'switch_id', None) is not None:
+            d.update(switch_id=c.switch_id, switch_target=c.switch_target,
+                     switch_path=c.switch_path)
+        if getattr(c, 'playlist_item', None) is not None:
+            d['playlist_item'] = c.playlist_item
         if c.rules is not None:
             d['rules'] = [rule_data(r) for r in c.rules.get_rules()]
         if n.sound:
@@ -98,7 +103,12 @@ def capture(root, issues=(), include_segment=False):
     def contains(n):
         return (n.config.playlist_id is not None or (include_segment and n.config.segment_id is not None)
                 or any(contains(ch) for ch in n.children))
-    return dict(schema=2, issues=list(issues), tree=node(root)) if contains(root) else None
+    if not contains(root):
+        return None
+    data = dict(schema=2, issues=list(issues), tree=node(root))
+    if scope is not None:
+        data['music_scope'] = scope.snapshot(data['tree'])
+    return data
 
 
 def write_manifest(outname, data):

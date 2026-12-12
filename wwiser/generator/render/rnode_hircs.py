@@ -210,9 +210,21 @@ class RN_CAkSound(RN_CAkHircNode):
 
 class RN_CAkMusicSwitchCntr(RN_CAkHircNode):
 
+    def _render_branch(self, txtp, config, ntid, path):
+        if config.switch_id is not None:
+            config.switch_target = ntid.value()
+            config.switch_path = [(kind, group.value(), value.value())
+                                  for kind, group, value in path]
+        txtp.group_single(config)
+        self._render_next(ntid, txtp)
+        txtp.group_done()
+
     def _render_txtp(self, bnode, txtp):
         config = self._calculate_config(bnode, txtp)
         config.switch_rules = bnode.rules
+        if getattr(txtp.txtpcache, 'music_overlap', False):
+            config.switch_id = bnode.sid
+            config.bank_id = bnode.node.get_root().get_id()
 
         self._register_transitions(bnode.rules)
         self._register_stingers(bnode.stingerlist)
@@ -220,9 +232,7 @@ class RN_CAkMusicSwitchCntr(RN_CAkHircNode):
         # key 0, no depth (NMH3)
         if bnode.tree and bnode.tree.ntid:
             # rarely tree plays a single object with any state
-            txtp.group_single(config)
-            self._render_next(bnode.tree.ntid, txtp)
-            txtp.group_done()
+            self._render_branch(txtp, config, bnode.tree.ntid, ())
             return
 
         ws = self._ws
@@ -243,9 +253,7 @@ class RN_CAkMusicSwitchCntr(RN_CAkHircNode):
                 npath, ntid = npath_combo
                 txtp.info.gamesyncs(npath)
 
-                txtp.group_single(config)
-                self._render_next(ntid, txtp)
-                txtp.group_done()
+                self._render_branch(txtp, config, ntid, npath)
             return
 
         else:
@@ -272,9 +280,7 @@ class RN_CAkMusicSwitchCntr(RN_CAkHircNode):
             ntid, ngvalue = bnode.gvalue_ntid[gvalue]
             txtp.info.gamesync(gtype, bnode.ngname, ngvalue)
 
-            txtp.group_single(config)
-            self._render_next(ntid, txtp)
-            txtp.group_done()
+            self._render_branch(txtp, config, ntid, [(gtype, bnode.ngname, ngvalue)])
             return
 
         return
@@ -307,6 +313,9 @@ class RN_CAkMusicRanSeqCntr(RN_CAkHircNode):
             iconfig = hnode_misc.NodeConfig()
             iconfig.loop = item.loop
             if getattr(txtp.txtpcache, 'music_overlap', False):
+                item_id = next((f for f in item.nitem.get_children()
+                                if f.get_name() == 'playlistItemID'), None)
+                iconfig.playlist_item = item_id.value() if item_id is not None else None
                 iconfig.loop_range = tuple(
                     field.value() for field in
                     (item.nitem.find1(name='LoopMin'), item.nitem.find1(name='LoopMax'))

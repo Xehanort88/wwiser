@@ -112,7 +112,8 @@ class Txtp(object):
                 auto = getattr(self.txtpcache, 'music_overlap_auto', None)
                 bridge = self._namer.btransition if auto else None
                 self._overlap_manifest = wmusic_overlap.capture(self._troot, self._overlap_issues,
-                                                               include_segment=bool(bridge))
+                                                               include_segment=bool(bridge),
+                                                               scope=getattr(self.txtpcache, 'music_scope', None))
                 if bridge:
                     # Legacy renderer renders registered transition segments
                     # after the playlist; defer their experimental consumers.

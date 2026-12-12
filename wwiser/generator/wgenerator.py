@@ -246,6 +246,12 @@ class Generator(object):
 
     def _setup_nodes(self):
 
+        scope = None
+        if self._txtpcache.music_overlap:
+            from .txtp.wmusic_scope import MusicScope
+            scope = MusicScope()
+        self._txtpcache.music_scope = scope
+
         # register nodes first since banks can point to each other
         for bank in self._banks:
             root = bank.get_root()
@@ -310,6 +316,8 @@ class Generator(object):
                             continue
                         sid = nsid.value()
 
+                        if scope is not None:
+                            scope.register(bank_id, sid, node)
                         self._builder.register_node(bank_id, sid, node)
 
                         # for nodes that can contain sources save them to move later

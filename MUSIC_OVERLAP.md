@@ -544,3 +544,50 @@ Compare both reported loop positions. The RIFF smpl chunk stores an
 inclusive final sample, while the decoder reports the exclusive end.
 The .lwav extension lets vgmstream handle the file. Ordinary WAV players
 may ignore the loop. The finite arrangement has no loop points.
+
+## Inspecting authored switch and playlist scope
+
+Regenerate with `--music-overlap` or `--music-overlap-auto`. New schema 2
+playlist manifests include an optional `music_scope` section (version 1).
+Older manifests remain usable for their existing auditions. Regenerate any
+bridge registry in the same session as the manifests it identifies.
+
+The playback `tree` still describes the rendered branch. Switch nodes record
+their bank, `switch_id`, `switch_target` and the matched `switch_path` as
+ordered group type, group ID and authored key triples. A zero key can be a
+wildcard. Playlist wrappers record `playlist_item` separately from segment
+and media IDs. The existing switch guard applies to the whole branch.
+
+Look up `music_scope.objects` by **both** `bank` and `id`. It includes the
+rendered music objects and authored ancestors, even for isolated playlist
+captures. A direct named SpecificItem jump from a rendered playlist also
+includes its destination playlist and any single leaf for inspection.
+This expansion stops after one hop and never inserts audio into the tree.
+
+* `DirectParentID` and ordered `children` describe containment. Child links
+  need a unique same-bank audio object of the right kind with a matching
+  parent. Missing links, duplicates and cycles have explicit status values.
+* `switch` retains the authored decision tree and arguments or legacy
+  associations. `pRules` retains serialized order, selector arrays, signed
+  offsets, raw flags and transition objects. The parser represents the
+  unsigned all-ones ID as -1. Zero remains distinct.
+* `playlist.pPlayList` retains the ordered item hierarchy, including grouping,
+  loop bounds, weights, shuffle and avoid-repeat fields. Check `item_status`.
+  A zero SegmentID on an empty group cannot identify a playable child.
+* `jumps[i]` describes only the destination item lookup for switch row
+  `pRules[i]`. A successful lookup gives a zero-based path through successive
+  pPlayList arrays, starting at the root. The item ID must be unique in that
+  playlist. `single_leaf` is populated only for a single fixed occurrence,
+  optionally inside single-child continuous sequences. It says nothing about
+  which rule fires, when it fires or what plays after that item.
+* `AkMeterInfo` and `bMeterInfoFlag` preserve local values. `effective_meter`
+  identifies the nearest valid override in a verified chain. Zero inherits.
+  Flags 1 and 255 override. Unsupported flags, missing overrides, invalid
+  meter values and incomplete ancestry leave the clock unresolved. MIDI
+  flags are independent. Grid period and offset are in milliseconds.
+
+[Audiokinetic's project guide](https://www.audiokinetic.com/download/documents/WwiseProjectAdventure_en.pdf#page=156)
+describes time-setting inheritance. The captured fields alone do not
+establish the beat origin, request look-ahead, serialized rule priority
+or fade alignment. No automatic or manual playback path consumes the new
+scope to schedule NextBeat or append an external ending.
