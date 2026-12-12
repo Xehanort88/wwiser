@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 import subprocess
 from . import wmusic_overlap as overlap, wmusic_output as output, wmusic_bridges as bridges
+from . import wmusic_resample as resample
 
 LIMIT = 128
 
@@ -127,7 +128,7 @@ def discover(manifest, ordered_random=False, *, body=None, report=None):
 
 
 class AutoOverlap:
-    def __init__(self, media_dir, cli, ordered_random=False, media_map=None):
+    def __init__(self, media_dir, cli, ordered_random=False, media_map=None, resampler=None):
         if not media_dir or not cli:
             raise ValueError('select a local media directory and vgmstream CLI executable')
         self.root = Path(media_dir).resolve()
@@ -135,6 +136,8 @@ class AutoOverlap:
         if not self.root.is_dir() or not self.cli.is_file():
             raise ValueError('select a local media directory and vgmstream CLI executable')
         self.ordered_random = ordered_random
+        # Opt-in: local resampled WAV copies of audible media (ffmpeg path).
+        self.resampler = resample.Resampler(resampler, self.cli) if resampler else None
         self.mapping = json.loads(Path(media_map).read_text(encoding='utf-8')) if media_map else {}
         if not isinstance(self.mapping, dict) or any(not isinstance(v, str) for v in self.mapping.values()):
             raise ValueError('media map must be an object of ID to relative filename')
@@ -210,7 +213,10 @@ class AutoOverlap:
             if any(r.get('bridge') for r in rules):
                 segments,rules,expanded_loop,bridged = bridges.plan(
                     segments,rules,looping,expanded_loop,self.bridge_records)
-            media, retimed = overlap.retime_silent(segments, self.resolve_media(segments))
+            media, resampled = self.resolve_media(segments), []
+            if self.resampler:
+                media, resampled = self.resampler.apply(segments, media, legacy.parent)
+            media, retimed = overlap.retime_silent(segments, media)
             prepared = [bridges.prepare(s, media) for s in segments]
             windows = overlap.schedule(prepared, rules, looping, expanded_loop,
                                        allow_zero_bridge=bridged)
@@ -250,6 +256,9 @@ class AutoOverlap:
             if len(chunks) != len(windows) or any(not spans for spans,_ in chunks):
                 suffix += '-timeline-candidate'
                 candidate = True
+            if resampled:
+                suffix += '-resampled-candidate'
+                candidate = True
             if retimed:
                 suffix += '-rate-candidate'
                 candidate = True
@@ -260,6 +269,12 @@ class AutoOverlap:
                 text = ''.join('# silenced %s media %s (%d Hz, %d ch) written as silence: '
                                'vgmstream cannot resample it\n' % ('clip', mid, r, ch)
                                for mid, r, ch in sorted(set(retimed))) + text
+            if resampled:
+                # vgmstream cannot resample; audible media uses local copies.
+                text = ''.join('# resampled media %s (%d Hz -> %d Hz): local copy %s/%s\n'
+                               % (Path(src['path']).name, src['rate'], copy['rate'],
+                                  resample.FOLDER, Path(copy['path']).name)
+                               for src, copy in resampled) + text
             # Never overwrite an existing listening recipe, including user edits.
             if target.exists():
                 if target.read_text(encoding='utf-8') == text:

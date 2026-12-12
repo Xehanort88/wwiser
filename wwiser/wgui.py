@@ -375,6 +375,7 @@ class Gui(object):
             (2, 'overlap_media_dir', 'Extracted music folder:', True),
             (3, 'overlap_decoder', 'vgmstream CLI:', False),
             (4, 'overlap_media_map', 'Media ID map (optional):', False),
+            (5, 'overlap_resampler', 'ffmpeg (optional, resample):', False),
         ):
             box = self._box(field, frame, label, None, width=45)
             box[0].grid(row=row, column=0, sticky=tk.E)
@@ -382,7 +383,7 @@ class Gui(object):
             self._btn(frame, "Browse...", lambda f=field, d=directory:
                       self._browse_overlap(f, d)).grid(row=row, column=2, sticky=tk.W)
         self._btn(frame, "Prepare wrapped bank copy...", self._prepare_wrapped_bank).grid(
-            row=5, column=0, columnspan=3, sticky=tk.W)
+            row=6, column=0, columnspan=3, sticky=tk.W)
 
         frame = ttk.Labelframe(cframe, text='State')
         frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, **self.style.pads_labeltext)
@@ -974,7 +975,7 @@ class Gui(object):
             if self._get_item('music_overlap_auto'):
                 generator.set_music_overlap_auto(self._get_item('overlap_media_dir'),
                     self._get_item('overlap_decoder'), self._get_item('overlap_ordered_random'),
-                    self._get_item('overlap_media_map'))
+                    self._get_item('overlap_media_map'), self._get_item('overlap_resampler'))
 
             generator.generate()
 

@@ -130,11 +130,11 @@ class Generator(object):
     def set_music_overlap(self, flag):
         self._txtpcache.music_overlap = flag
 
-    def set_music_overlap_auto(self, media_dir, cli, ordered_random=False, media_map=None):
+    def set_music_overlap_auto(self, media_dir, cli, ordered_random=False, media_map=None, resampler=None):
         from .txtp.wmusic_auto import AutoOverlap
         self._txtpcache.music_overlap = True
         try:
-            self._txtpcache.music_overlap_auto = AutoOverlap(media_dir, cli, ordered_random, media_map)
+            self._txtpcache.music_overlap_auto = AutoOverlap(media_dir, cli, ordered_random, media_map, resampler)
         except (ValueError, TypeError, OSError) as exc:
             logging.warning("music overlap automatic mode disabled: %s", exc)
             self._txtpcache.music_overlap_auto = None

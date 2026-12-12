@@ -60,6 +60,7 @@ class Cli(object):
         p.add_argument('--overlap-decoder', help="Path to local vgmstream CLI executable")
         p.add_argument('--overlap-media-map', help="Optional JSON map from Wwise media ID to relative filename")
         p.add_argument('--overlap-ordered-random', help="Permit labelled fixed-order auditions of continuous random playlists", action='store_true')
+        p.add_argument('--overlap-resampler', help="Path to local ffmpeg: write resampled WAV copies of audible media\nwhose sample rate differs within an arrangement (vgmstream cannot resample)")
         p.add_argument('-g',  '--txtp',                 help="Generate TXTP", action='store_true')
         p.add_argument('-gu', '--txtp-unused',          help="Generate TXTP for unused nodes too\n(try loading other banks first)", action='store_true')
         p.add_argument('-go', '--txtp-outdir',          help="Set TXTP output dir (default: auto)\nadd '/*' at the end to put txtp in subfolders per bank")
@@ -404,7 +405,8 @@ class Cli(object):
             generator.set_music_overlap(args.music_overlap)
             if args.music_overlap_auto:
                 generator.set_music_overlap_auto(args.overlap_media_dir, args.overlap_decoder,
-                                                 args.overlap_ordered_random, args.overlap_media_map)
+                                                 args.overlap_ordered_random, args.overlap_media_map,
+                                                 args.overlap_resampler)
             generator.set_skip_localized(args.txtp_skip_localized)
 
             generator.set_tags(tags)

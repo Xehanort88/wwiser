@@ -80,8 +80,22 @@ media has another rate or channel count it is scheduled on the audible
 clips' clock and written as silence, never decoded; the recipe is labelled
 `-rate-candidate` and lists those clips in a leading comment. An entirely
 silenced arrangement uses the first clip's format as the clock. Audible
-clips of different formats are still refused ("mixed sample rates or
-channel counts").
+clips of different formats are refused ("mixed sample rates or channel
+counts") unless resampling is requested.
+
+Opt-in resampling: `--overlap-resampler path/to/ffmpeg` (GUI: "ffmpeg
+(optional, resample)") lets automatic mode write local resampled copies of
+audible media whose rate differs from the highest audible rate in the
+arrangement (channel layouts must still match). Each source is decoded with
+the selected vgmstream CLI and resampled by ffmpeg (`aresample`, which keeps
+the timeline and length) into `overlap-resampled/<media>.<rate>.wav` beside
+the recipes, with a `.json` record of the source size, time and settings.
+Copies are reused while that record matches, rewritten when the source
+changes, and a file there that wwiser did not record is never replaced.
+Recipes using copies are labelled `-resampled-candidate` and list them in a
+leading comment. Without the option nothing is written and the playlist is
+skipped as before. Legacy TXTP of these playlists still plays the other-rate
+media sample for sample at the output rate.
 
 Switch music tracks follow the TXTP's game-sync path like switch containers;
 a track whose game sync is unset or unknown in that path is skipped
