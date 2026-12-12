@@ -88,28 +88,53 @@ class ClipTests(unittest.TestCase):
         s = w.prepare(segment(*[clip(1)]*33),{1:media(1)})
         with self.assertRaises(ValueError): w.txtp(w.schedule([s],[rule()]),'out.txtp')
 
+    # Realistic lengths at 1 kHz: 100 s clips, so the 10 ms limit (10 samples)
+    # applies rather than the 0.1% one (100 samples).
     def test_trimmed_clip_tolerates_small_length_difference(self):
-        # Authored length 100, decoded media 97: the end trim stops at 80,
-        # inside the decoded media, so the difference is never played.
-        for clips in ((clip(1, end=-20),), (clip(1, end=-20), clip(2, end=-20))):
-            s = w.prepare(segment(*clips, duration=80, exit=70),
-                          {1: media(1, 97), 2: media(2, 97)})
-            self.assertEqual(s['t'], 80)
-        s = w.prepare(segment(clip(1, end=-20), duration=80, exit=70), {1: media(1, 97)})
+        # Authored length 100000, decoded media 99997: the end trim stops at
+        # 80000, inside the decoded media, so the difference is never played.
+        long = dict(duration=100000)
+        for clips in ((clip(1, end=-20000, **long),),
+                      (clip(1, end=-20000, **long), clip(2, end=-20000, **long))):
+            s = w.prepare(segment(*clips, duration=80000, exit=70000),
+                          {1: media(1, 99997), 2: media(2, 99997)})
+            self.assertEqual(s['t'], 80000)
+        s = w.prepare(segment(clip(1, end=-20000, **long), duration=80000, exit=70000),
+                      {1: media(1, 99997)})
         spans, trailing = c.expand(w.schedule([s], [rule()])[0])
-        self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans], [(0, 80, 0)])  # whole trimmed clip, inside the 97 decoded samples
+        self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans], [(0, 80000, 0)])
+        self.assertEqual(trailing, 0)
+
+    def test_untrimmed_clip_tolerates_slightly_longer_media(self):
+        # Authored length 100000, decoded media 100008: the clip stops at
+        # 100000, so the eight extra decoded samples are never played.
+        long = dict(duration=100000)
+        for clips in ((clip(1, **long),), (clip(1, **long), clip(2, **long))):
+            s = w.prepare(segment(*clips, duration=100000, exit=90000),
+                          {1: media(1, 100008), 2: media(2, 100008)})
+            self.assertEqual(s['t'], 100000)
+        s = w.prepare(segment(clip(1, **long), duration=100000, exit=90000),
+                      {1: media(1, 100008)})
+        spans, trailing = c.expand(w.schedule([s], [rule()])[0])
+        self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans], [(0, 100000, 0)])
         self.assertEqual(trailing, 0)
 
     def test_length_difference_still_rejected_when_reachable_or_large(self):
         bad = (
-            (clip(1), 97),             # no end trim: would play into the missing tail
-            (clip(1, end=-2), 97),     # trimmed end 98 lies past decoded media
-            (clip(1, end=-20), 85),    # difference 15 exceeds the 10 ms tolerance
-            (clip(1, end=1), 97),      # repeated clips still need an exact length
+            (clip(1, duration=100000), 99997),             # media ends before the clip does
+            (clip(1, duration=100000, end=-2), 99997),     # trimmed end 99998 past media
+            (clip(1, duration=100000, end=-20000), 99985), # 15 samples exceeds 10 ms
+            (clip(1, duration=100000), 100015),            # 15 samples exceeds 10 ms
+            (clip(1, duration=100000, end=1), 99997),      # repeats need an exact length
         )
+        # The proportional limit on its own: 3 samples is 3% of a short clip.
+        self.assertFalse(c.length_matches(clip(1, duration=100), 103, 1000, w.frames))
+        self.assertTrue(c.length_matches(clip(1, duration=100000), 100008, 1000, w.frames))
         for item, samples in bad:
-            with self.assertRaises(ValueError):
-                w.prepare(segment(item, duration=80, exit=70), {1: media(1, samples)})
-            with self.assertRaises(ValueError):
-                w.prepare(segment(item, clip(2), duration=80, exit=70),
-                          {1: media(1, samples), 2: media(2)})
+            with self.subTest(clip=item, samples=samples):
+                with self.assertRaises(ValueError):
+                    w.prepare(segment(item, duration=80000, exit=70000),
+                              {1: media(1, samples)})
+                with self.assertRaises(ValueError):
+                    w.prepare(segment(item, clip(2), duration=80000, exit=70000),
+                              {1: media(1, samples), 2: media(2)})

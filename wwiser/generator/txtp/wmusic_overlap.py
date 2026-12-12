@@ -130,6 +130,47 @@ def valid_action_delay(n):
             and math.isfinite(n['delay']) and 0 <= n['delay'] <= 3200000)
 
 
+def scope_objects(manifest):
+    scope = manifest.get('music_scope') or {}
+    return {(o.get('bank'), o.get('id')): o for o in scope.get('objects', [])}
+
+
+def _target_leaves(nodes, target):
+    for node in nodes or ():
+        children = node.get('pNodes')
+        if children:
+            yield from _target_leaves(children, target)
+        elif node.get('audioNodeId') == target:
+            yield node
+
+
+def resolved_switch(n, objects):
+    """A switch above the playlist whose branch this TXTP has already fixed.
+
+    wwiser renders one TXTP per switch combination, so a best-match switch
+    with a single rendered child that is its recorded target never changes
+    branch while the arrangement plays. Its transition rules only apply when
+    the switch value changes, which a listening arrangement never requests.
+    Weighted or random selection is still rejected.
+    """
+    if not n['switch'] or not n.get('switch_path') or len(n['children']) != 1:
+        return False
+    child = n['children'][0]
+    target = n.get('switch_target')
+    if (target is None or target not in (child['playlist'], child['segment'])
+            or n['playlist'] is not None or n['segment'] is not None or 'clip' in n
+            or n['gain'] or n['delay'] or n['dynamic'] or n['event']
+            or n['loop'] not in (None, 1)):
+        return False
+    obj = objects.get((n['bank'], n.get('switch_id'))) or {}
+    sw = obj.get('switch')
+    if not isinstance(sw, dict) or sw.get('uMode') != 0:
+        return False  # missing scope, legacy associations or weighted mode
+    tree = sw.get('AkDecisionTree') or {}
+    leaves = list(_target_leaves(tree.get('pNodes'), target))
+    return bool(leaves) and all(leaf.get('uProbability') == 100 for leaf in leaves)
+
+
 def valid_track_attenuation(n):
     return (n.get('role') == 'normal_music_track' and not n['delay']
             and not n['dynamic'] and not n['event'] and not n['switch']
@@ -139,6 +180,7 @@ def valid_track_attenuation(n):
 def select(manifest, playlist, ids):
     """Explicit audition in a single playlist; do not simulate random paths."""
     check_manifest(manifest)
+    objects = scope_objects(manifest)
     def walk(n):
         yield n
         for ch in n['children']:
@@ -146,7 +188,8 @@ def select(manifest, playlist, ids):
     def unsafe(n):
         return n['gain'] or n['delay'] or n['dynamic'] or n['event']
     def locate(n, inherited=False, delay=0, isolated=True):
-        bad = inherited or n['gain'] or n['dynamic'] or n['event'] or n['switch']
+        bad = (inherited or n['gain'] or n['dynamic'] or n['event']
+               or (n['switch'] and not resolved_switch(n, objects)))
         if n['delay']:
             if valid_action_delay(n) and isolated:
                 delay += n['delay']

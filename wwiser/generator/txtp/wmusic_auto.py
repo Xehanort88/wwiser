@@ -19,9 +19,11 @@ def discover(manifest, ordered_random=False, *, body=None):
     if body is not None and body != 'loop' and (type(body) is not int or not 1 <= body <= LIMIT):
         raise ValueError('body must be loop or a positive count within the entry budget')
     overlap.check_manifest(manifest)
+    objects = overlap.scope_objects(manifest)
     p = manifest['tree']
     while p['playlist'] is None:
-        if (p['segment'] is not None or 'clip' in p or p['switch']
+        if (p['segment'] is not None or 'clip' in p
+                or (p['switch'] and not overlap.resolved_switch(p, objects))
                 or p['gain'] or (p['delay'] and not overlap.valid_action_delay(p)) or p['dynamic'] or p['event']
                 or p['loop'] not in (None, 1) or len(p['children']) != 1
                 or p['type'] not in ('.', 'N', 'L', 'SC')):

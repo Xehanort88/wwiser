@@ -163,10 +163,18 @@ class ScopeTests(unittest.TestCase):
                                      [(7, 200, 100), (8, 201, 75)])
                     self.assertEqual(obj['jumps'][1], dict(status='ok', bank=17, playlist=201,
                                                            item=701, path=[0], single_leaf=301))
-                    with self.assertRaises(ValueError):
-                        auto.discover(m, ordered_random=True)
-                    with self.assertRaises(ValueError):
-                        overlap.select(m, active, [300 if active == 200 else 301])
+                    if active == 200:
+                        # Best-match branch at 100%: fixed for this TXTP, same
+                        # arrangement as the isolated playlist below.
+                        self.assertEqual(auto.discover(m, ordered_random=True),
+                                         (200, [300, 300], None, False))
+                        overlap.select(m, 200, [300])
+                    else:
+                        # Weighted branch (75%) is still rejected.
+                        with self.assertRaises(ValueError):
+                            auto.discover(m, ordered_random=True)
+                        with self.assertRaises(ValueError):
+                            overlap.select(m, active, [301])
 
     def test_isolated_renderer_keeps_authored_ancestors_out_of_playback(self):
         _, (m,) = self.render(134, 200)

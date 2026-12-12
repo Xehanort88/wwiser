@@ -63,13 +63,21 @@ Generated siblings are `.overlap.txtp` or
 `.txtp.overlap-result.json` describing success or fallback. Existing
 overlap recipes are never overwritten. Standard TXTP and metadata are retained.
 Single finite segments without transitions, gain/delay/state, ambiguous or
-parallel playlists, switch ancestry, step selection, variable loop counts,
-entries after an infinite loop, and unsupported rule/media types are skipped.
-Select a playlist directly when the event tree contains multiple branches.
+parallel playlists, unresolved switch ancestry, step selection, variable
+loop counts, entries after an infinite loop, and unsupported rule/media types
+are skipped. Select a playlist directly when the event tree contains multiple
+branches. A best-match switch above the playlist is accepted when the TXTP
+renders exactly one branch, that branch is the recorded switch target and its
+decision-tree leaf has 100% probability: the branch cannot change while the
+arrangement plays, so the switch's own transition rules never apply. Weighted
+or random switches, switches with properties and switches inside the
+playlist are still rejected.
 A clip whose authored source length differs from the decoded media by up to
-10 ms is accepted when its end trim stops inside the decoded media, since
-that tail is never played. Such differences can follow resampling and codec
-block alignment. Untrimmed, repeating or larger mismatches are still rejected.
+10 ms (and at most 0.1% of the media) is accepted when its played region,
+after any end trim, ends inside the decoded media, since the differing tail
+is never played. Such differences can follow resampling and codec block
+alignment. Repeating clips and larger or reachable mismatches are still
+rejected.
 The GUI and bank-to-audio integration still require local validation.
 
 
@@ -560,7 +568,8 @@ The playback `tree` still describes the rendered branch. Switch nodes record
 their bank, `switch_id`, `switch_target` and the matched `switch_path` as
 ordered group type, group ID and authored key triples. A zero key can be a
 wildcard. Playlist wrappers record `playlist_item` separately from segment
-and media IDs. The existing switch guard applies to the whole branch.
+and media IDs. Only a resolved best-match branch (see Automatic generation)
+passes the switch guard.
 
 Look up `music_scope.objects` by **both** `bank` and `id`. It includes the
 rendered music objects and authored ancestors, even for isolated playlist

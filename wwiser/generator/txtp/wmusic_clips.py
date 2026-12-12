@@ -6,17 +6,21 @@ MAX_PIECES = 512
 
 # Banks store the authored source length, which can differ slightly from the
 # decoded media (for example after resampling and codec block alignment).
-# A non-repeating clip whose end trim stops inside the decoded media never
-# reaches that tail, so a small difference is tolerated there. Larger
-# differences still suggest the wrong media and are rejected.
+# A non-repeating clip whose played region (after any end trim) ends inside
+# the decoded media never reaches the differing tail, so a small difference
+# is tolerated there: at most 10 ms and at most 0.1% of the media. Larger
+# differences still suggest the wrong media.
 TRIMMED_LENGTH_TOLERANCE_SECONDS = 0.01
+TRIMMED_LENGTH_TOLERANCE_RATIO = 0.001
 
 
 def length_matches(clip, samples, rate, frames):
     mismatch = abs(frames(clip['duration'], rate) - samples)
     if mismatch <= 1:
         return True
-    return (clip['end'] < 0 and mismatch <= rate * TRIMMED_LENGTH_TOLERANCE_SECONDS
+    limit = min(rate * TRIMMED_LENGTH_TOLERANCE_SECONDS,
+                samples * TRIMMED_LENGTH_TOLERANCE_RATIO)
+    return (clip['end'] <= 0 and mismatch <= limit
             and frames(clip['duration'] + clip['end'], rate) <= samples)
 
 
