@@ -690,7 +690,7 @@ def probe(cli, path):
                 samples=number(r'^stream total samples:\s*(\d+)'))
 
 
-def main():
+def main(argv=None):
     from . import wmusic_fades
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('manifest', type=Path)
@@ -715,7 +715,7 @@ def main():
                    help='Local !music-overlap-bridges.json from automatic overlap generation; manual candidates only')
     p.add_argument('--bridge-rule-order', choices=('last-serialized',),
                    help='Explicit zero-fade bridge rule-order hypothesis, not runtime verified')
-    args = p.parse_args()
+    args = p.parse_args(argv)
     try:
         manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
         if manifest.get('schema') != 2:
@@ -765,9 +765,15 @@ def main():
         media = resolver.resolve_media(segments)
         prepared = [wmusic_bridges.prepare(s, media) for s in segments]
         if args.fade_offset_model:
+            curves = args.fade_curve_model or 'legacy'
+            # The documented pair is the one automatic mode uses and the
+            # decoder tests validate: it may also shift by an action delay
+            # and clip an early linear fade-in. Other hypotheses stay strict.
+            documented = (args.fade_offset_model == wmusic_fades.DOCUMENTED_MODEL
+                          and curves == wmusic_fades.DOCUMENTED_CURVES)
             windows = wmusic_fades.schedule(prepared, rules, args.loop, args.fade_offset_model,
-                                            loop_from, allow_zero_bridge=bridged,
-                                            curve_model=args.fade_curve_model or 'legacy')
+                                            loop_from, allow_zero_bridge=bridged, curve_model=curves,
+                                            allow_delay=documented, clip_linear=documented)
         else:
             windows = schedule(prepared, rules, args.loop, loop_from, allow_zero_bridge=bridged)
         recipe = txtp(windows, args.output, args.loop)

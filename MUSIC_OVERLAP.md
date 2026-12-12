@@ -220,6 +220,35 @@ candidates separately. All new groupings and wrap semantics need decoder
 and runtime validation; no new PCM results are implied.
 
 
+## Manual auditions in the GUI
+
+**Manual auditions (advanced)...**, under the experimental GUI options, opens
+a window for the manual tools described below. The extracted music folder,
+vgmstream CLI and media-ID map are copied from the main window and can be
+changed there. The window builds the same argument list as the command line,
+runs the same code and shows its report. **Show command** prints the
+equivalent command for scripting. Each run writes a new candidate; an
+existing file is never replaced, so pick a new output name to retry.
+
+* **Playlist audition** takes a `.txtp.overlap.json` manifest written by
+  automatic generation. Choosing one fills in its playlist and segment IDs.
+  Use either explicit segments (with optional loop and loop-from) or the
+  whole playlist body (`loop`, or a number of body cycles followed by the
+  rest of the playlist). Fade offsets (`split`, `end`, `start`), fade curves,
+  a bridge registry and the zero-fade last-serialized bridge order are
+  optional. Fades and the bridge order cannot be combined. The required
+  `-fade-candidate` or `-bridge-candidate` suffix is added to the output name.
+  An empty output name means a file beside the manifest.
+* **NextBeat switch audition** takes the bank, switch container, the
+  zero-based switch rule (the destination or outro row), the source playlist
+  item, the request frame, ready delay, beat clock and switch fade offset. The
+  optional repeating-source group sets the playlist repeat rule, beat phase,
+  repeat fade offset and source-tail model (`tails`, `live`, `running`)
+  together. **Inspect** reports the timing without writing a file.
+
+These are explicit listening hypotheses. The window does not infer which rule
+the game uses.
+
 ## Wrapped bank preparation
 
 For a bank with an outer container header (rather than BKHD at byte zero),
@@ -479,6 +508,11 @@ Replace the example IDs with a direct exit-to-entry edge. Existing bridge
 registry and loop options still apply. Clip automation and the original
 manual curve model (`legacy`) retain their mappings; automatic transition
 fades use this interpolation model.
+
+The documented pair (`split` with `interpolation`) also accepts what
+automatic mode accepts: an initial Play-action delay, which shifts the whole
+arrangement, and a linear fade-in clipped where it would start before the
+first sample. Other offset or curve hypotheses still refuse both.
 
 ### Decoder audit
 

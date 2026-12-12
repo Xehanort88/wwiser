@@ -384,6 +384,8 @@ class Gui(object):
                       self._browse_overlap(f, d)).grid(row=row, column=2, sticky=tk.W)
         self._btn(frame, "Prepare wrapped bank copy...", self._prepare_wrapped_bank).grid(
             row=6, column=0, columnspan=3, sticky=tk.W)
+        self._btn(frame, "Manual auditions (advanced)...", self._open_music_auditions).grid(
+            row=7, column=0, columnspan=3, sticky=tk.W)
 
         frame = ttk.Labelframe(cframe, text='State')
         frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, **self.style.pads_labeltext)
@@ -632,6 +634,13 @@ class Gui(object):
         self.root.mainloop()
 
     #--------------------------------------------------------------------------
+
+    def _open_music_auditions(self):
+        from . import wgui_music
+        shared = lambda: dict(media_dir=self._get_item('overlap_media_dir'),
+                              cli=self._get_item('overlap_decoder'),
+                              media_map=self._get_item('overlap_media_map'))
+        wgui_music.MusicAuditions(self.root, self.style, shared)
 
     def _prepare_wrapped_bank(self):
         from .tools import wbank_unwrap

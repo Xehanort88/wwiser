@@ -399,7 +399,7 @@ def plan(segments, media, fade, meter, request, delay, clock, model, *,
     return windows, timing
 
 
-def main():
+def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('bank', type=Path)
     p.add_argument('--switch', type=int, required=True)
@@ -420,7 +420,7 @@ def main():
     p.add_argument('--media-map', type=Path)
     p.add_argument('--cli', type=Path, required=True)
     p.add_argument('--output', type=Path, help='Optional new -nextbeat-candidate.txtp (otherwise inspect only)')
-    args = p.parse_args()
+    args = p.parse_args(argv)
     try:
         if args.output and not args.output.name.endswith('-nextbeat-candidate.txtp'):
             raise ValueError('use a new -nextbeat-candidate.txtp filename')
