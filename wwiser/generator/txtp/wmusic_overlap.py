@@ -488,15 +488,18 @@ def main():
     from . import wmusic_fades
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('manifest', type=Path)
-    p.add_argument('--playlist', type=int, required=True)
-    p.add_argument('--segments', type=int, nargs='+', required=True)
+    p.add_argument('--playlist', type=int)
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--segments', type=int, nargs='+')
+    mode.add_argument('--playlist-body', metavar='loop|N',
+                      help='Isolated playlist audition. Keep intro and loop body, or play N cycles then the suffix.')
     p.add_argument('--media-dir', type=Path, required=True)
     p.add_argument('--media-map', type=Path,
                    help='JSON object: numerical media ID -> filename relative to media-dir')
     p.add_argument('--cli', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--loop', action='store_true')
-    p.add_argument('--loop-from', type=int, default=1,
+    p.add_argument('--loop-from', type=int,
                    help='1-based first repeating segment (requires --loop)')
     p.add_argument('--fade-offset-model', choices=wmusic_fades.OFFSET_MODELS,
                    help='Manual last-serialized match hypothesis. Split anchors outgoing ends and incoming starts.')
@@ -511,7 +514,25 @@ def main():
         manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
         if manifest.get('schema') != 2:
             raise ValueError('regenerate metadata with the current wwiser before scheduling')
-        from .wmusic_auto import AutoOverlap
+        from .wmusic_auto import AutoOverlap, discover
+        if args.playlist_body is not None:
+            if args.loop or args.loop_from is not None:
+                raise ValueError('playlist body determines the loop boundaries')
+            policy = args.playlist_body
+            if policy != 'loop':
+                policy = int(policy)
+            pid, ids, first, _ = discover(manifest, body=policy)
+            if args.playlist is not None and args.playlist != pid:
+                raise ValueError('playlist ID differs from the isolated playlist')
+            args.playlist, args.segments = pid, ids
+            args.loop = first is not None
+            args.loop_from = first+1 if args.loop else 1
+            if args.output.suffix.lower() != '.txtp':
+                raise ValueError('playlist audition requires a .txtp output')
+        elif args.playlist is None:
+            raise ValueError('explicit segments require --playlist')
+        elif args.loop_from is None:
+            args.loop_from = 1
         resolver = AutoOverlap(args.media_dir, args.cli, media_map=args.media_map)
         rules, segments = select(manifest, args.playlist, args.segments)
         from . import wmusic_bridges
@@ -544,6 +565,10 @@ def main():
         else:
             windows = schedule(prepared, rules, args.loop, loop_from, allow_zero_bridge=bridged)
         recipe = txtp(windows, args.output, args.loop)
+        if args.playlist_body is not None:
+            label = ('intro and repeating body, later entries excluded' if args.loop else
+                     '%d body cycles followed by same-playlist suffix' % policy)
+            recipe = '# Listening arrangement: %s (no runtime trigger inferred)\n' % label + recipe
         if manual_bridge:
             recipe = '# Experimental zero-fade bridge: last serialized matching rule hypothesis; not runtime validated\n' + recipe
         if args.fade_offset_model:

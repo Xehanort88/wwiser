@@ -8,12 +8,16 @@ from . import wmusic_overlap as overlap, wmusic_output as output, wmusic_bridges
 LIMIT = 128
 
 
-def discover(manifest, ordered_random=False):
+def discover(manifest, ordered_random=False, *, body=None):
     """One isolated playlist, explicit finite repetitions, terminal infinite loop.
 
     Continuous random groups may be auditioned in authored list order only
     with explicit permission. This is not a simulation of Wwise randomisation.
+    Manual body='loop' keeps the intro and one repeating region. A positive
+    count expands that region before the remaining same-playlist entries.
     """
+    if body is not None and body != 'loop' and (type(body) is not int or not 1 <= body <= LIMIT):
+        raise ValueError('body must be loop or a positive count within the entry budget')
     overlap.check_manifest(manifest)
     p = manifest['tree']
     while p['playlist'] is None:
@@ -44,11 +48,13 @@ def discover(manifest, ordered_random=False):
                 raise ValueError('parallel, empty or ambiguous wrapper')
             seq, start = [], None
             for child in children:
-                if start is not None:
+                if start is not None and body is None:
                     raise ValueError('entries after infinite loop require a runtime trigger')
                 part, loop_at = visit(child)
                 if loop_at is not None:
-                    start = len(seq) + loop_at
+                    if start is not None:
+                        raise ValueError('multiple infinite regions require a runtime trigger')
+                    start = (len(seq) + loop_at[0], len(seq) + loop_at[1])
                 seq.extend(part)
                 if len(seq) > LIMIT:
                     raise ValueError('arrangement entry budget exceeded')
@@ -60,7 +66,7 @@ def discover(manifest, ordered_random=False):
         if count != 1 and start is not None:
             raise ValueError('nested repetition around an infinite loop')
         if count == 0:
-            start = 0
+            start = (0, len(seq))
         elif len(seq) * count > LIMIT:
             raise ValueError('arrangement entry budget exceeded')
         else:
@@ -69,8 +75,17 @@ def discover(manifest, ordered_random=False):
             raise ValueError('empty arrangement')
         return seq, start
 
-    ids, loop_from = visit(p)
-    return p['playlist'], ids, loop_from, candidate
+    ids, region = visit(p)
+    if region is None:
+        if body is not None:
+            raise ValueError('playlist has no infinite body')
+        return p['playlist'], ids, None, candidate
+    first, end = region
+    if body is None or body == 'loop':
+        return p['playlist'], ids[:end], first, candidate or body is not None
+    if len(ids) + (body-1)*(end-first) > LIMIT:
+        raise ValueError('expanded body exceeds arrangement entry budget')
+    return p['playlist'], ids[:first] + ids[first:end]*body + ids[end:], None, True
 
 
 class AutoOverlap:

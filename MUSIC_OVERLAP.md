@@ -506,3 +506,41 @@ both stereo channels, sample counts, reset, seeks and three additional
 decoder buffer sizes. Cases cover signed trims, a volume vertex between
 wraps, nested automation and transitions, a partitioned forty-piece
 clip with a staggered stem and a zero-core bridge.
+
+## Listening with an intro and a repeating body
+
+For ordinary automatic generation, open a generated `.overlap*.txtp` in
+foobar2000 with the [vgmstream component](https://www.foobar2000.org/components/view/foo_input_vgmstream).
+Keep the referenced audio and the recipe in their relative locations.
+Under Preferences → Playback → Decoding → vgmstream, select **Loop forever**
+to keep repeating the internal loop. Player-level repeat can replay the intro.
+Use the decoder's **Loop normally** setting for a finite loop count.
+
+An isolated deterministic playlist with one infinite region and subsequent
+entries needs an explicit listening decision. Automatic discovery still
+skips this case. From the source checkout, run one of these alternatives
+with a fresh schema-2 playlist manifest and unused output paths.
+
+    python -m wwiser.generator.txtp.wmusic_overlap PLAYLIST.txtp.overlap.json --playlist-body loop --media-dir MEDIA_DIRECTORY --cli VGMSTREAM_CLI --output listening.txtp
+    python -m wwiser.generator.txtp.wmusic_overlap PLAYLIST.txtp.overlap.json --playlist-body 2 --media-dir MEDIA_DIRECTORY --cli VGMSTREAM_CLI --output finite.txtp
+
+The first keeps the intro and loops the body. The second plays the intro,
+two complete cycles and the remaining entries once. The suffix must be in
+the same playlist. Neither choice infers an external stop or a switch to
+another playlist. Nested infinite regions, ambiguous automatic rules and
+explicit start or stop actions remain guarded. The manual fade options and
+their required output suffix still apply. Existing explicit segment lists
+use the original `--playlist` and `--segments` options.
+
+For a portable listening copy, the external decoder can store the intro
+and one steady loop in a RIFF WAVE with a sampler loop. Check that the
+input has loop start and end values first. Pick a new output filename.
+
+    vgmstream-cli -m listening.txtp
+    vgmstream-cli -L -o listening.lwav listening.txtp
+    vgmstream-cli -m listening.lwav
+
+Compare both reported loop positions. The RIFF smpl chunk stores an
+inclusive final sample, while the decoder reports the exclusive end.
+The .lwav extension lets vgmstream handle the file. Ordinary WAV players
+may ignore the loop. The finite arrangement has no loop points.
