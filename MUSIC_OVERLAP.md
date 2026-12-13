@@ -198,8 +198,12 @@ references, non-normal music track selection, empty rendered children, nested
 segment/playlist scopes and explicit matching start/stop rules are rejected
 rather than silently interpreted. A stop rule does not affect a repeating
 audition that never requests a stop. Nonzero explicit listening master gain,
-silence and no-loop overrides are refused; the experimental output uses
-authored unity gain, not legacy auto-volume adjustments. Decoder probes time
+silence and no-loop overrides are refused. Automatically generated files use
+the master volume of their regular TXTP (`-gv`, by default auto, shown as
+`master volume` in its header), added to each media line, so both play at
+the same level; it is recorded as `master_gain_db` in the manifest and
+excluded from duplicate-name digests. Layered transitions can then reach
+full scale where the regular TXTP, which never layers, does not. Decoder probes time
 out after 60 seconds. A skipped result lists existing overlap recipes that
 may now be stale, without deleting or overwriting them.
 

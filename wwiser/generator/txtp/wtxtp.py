@@ -173,10 +173,19 @@ class Txtp(object):
 
         self._write_txtp(printer)
 
-    def _write_overlap_duplicate(self, name):
+    def _set_overlap_master(self, printer):
+        # The master volume (by default auto: loudest part at 0 dB) that the
+        # regular TXTP applies, so overlap files play at the same level.
+        db = self.txtpcache.volume_master or 0.0
+        if self.txtpcache.volume_master_auto:
+            db += printer.volume_auto or 0.0
+        self._overlap_manifest['master_gain_db'] = db + 0.0  # no -0.0
+
+    def _write_overlap_duplicate(self, name, printer):
         auto = getattr(self.txtpcache, 'music_overlap_auto', None)
         if not auto or not self._overlap_manifest or self.txtpcache.no_txtp:
             return
+        self._set_overlap_master(printer)
         try:
             # Use a separate renamer instance so legacy stats and skip state
             # are untouched. Respect the user's explicit exclusion rules.
@@ -224,13 +233,13 @@ class Txtp(object):
 
         if not is_newtxtp and not is_newname: # fake dupe
             self.txtpcache.stats.unregister_dupe(texthash)
-            self._write_overlap_duplicate(name)
+            self._write_overlap_duplicate(name, printer)
             return
 
         if not is_newtxtp and not self.txtpcache.dupes: #regular dupe
             if is_newname:
                 logging.debug("txtp: ignore '%s' (repeat of %s)", name, texthash)
-            self._write_overlap_duplicate(name)
+            self._write_overlap_duplicate(name, printer)
             return False
         
         if not is_newtxtp: # dupe mark
@@ -258,6 +267,7 @@ class Txtp(object):
             outfile.write(info)
         if self._overlap_manifest:
             from . import wmusic_overlap
+            self._set_overlap_master(printer)
             try:
                 wmusic_overlap.write_manifest(outname, self._overlap_manifest)
             except Exception as exc:

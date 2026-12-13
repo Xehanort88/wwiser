@@ -37,7 +37,8 @@ def sidecar(legacy, suffix, windows=None):
 
 
 # Derived from the legacy rendering of the same tree, not part of its identity.
-DERIVED_KEYS = ('legacy_single_sound',)
+# Recorded from the legacy writer, not authored: excluded from duplicate names.
+DERIVED_KEYS = ('legacy_single_sound', 'master_gain_db')
 
 
 def manifest_digest(manifest):

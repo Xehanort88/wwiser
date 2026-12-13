@@ -322,7 +322,7 @@ class AutoOverlap:
                 suffix += '-rate-candidate'
                 candidate = True
             target = output.sidecar(legacy, suffix + '.txtp')
-            text = overlap.txtp(windows, target, looping)
+            text = overlap.txtp(windows, target, looping, manifest.get('master_gain_db', 0.0))
             if retimed:
                 # vgmstream cannot resample; these silenced clips are timing.
                 text = ''.join('# silenced %s media %s (%d Hz, %d ch) written as silence: '

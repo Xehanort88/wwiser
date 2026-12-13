@@ -598,7 +598,10 @@ def media_name(path, output):
         return str(Path(path).resolve())
 
 
-def txtp(windows, output, loop=False):
+def txtp(windows, output, loop=False, master_db=0.0):
+    """master_db: the regular TXTP's master volume, added to every audible line."""
+    if not math.isfinite(master_db) or abs(master_db) > GAIN_LIMIT:
+        raise ValueError("unsupported master volume")
     lines = []
     chunks, loop_start = compile_windows(windows)
     for spans, trailing in chunks:
@@ -614,6 +617,7 @@ def txtp(windows, output, loop=False):
             gain = s.get('gain_db', 0)
             if not math.isfinite(gain) or not SILENCE_DB < gain <= GAIN_LIMIT:
                 raise ValueError("unsupported track gain")
+            gain = gain + master_db + 0.0  # printed to 12 decimals below
             first_line = len(lines)
             gain_mod = ' #v %sdB' % format(gain, '.12f').rstrip('0').rstrip('.') if gain else ''
             transition = s.get('transition_fade')
@@ -835,7 +839,7 @@ def main(argv=None):
                                             allow_delay=documented, clip_linear=documented)
         else:
             windows = schedule(prepared, rules, args.loop, loop_from, allow_zero_bridge=bridged)
-        recipe = txtp(windows, args.output, args.loop)
+        recipe = txtp(windows, args.output, args.loop, manifest.get('master_gain_db', 0.0))
         if args.playlist_body is not None:
             label = ('intro and repeating body, later entries excluded' if args.loop else
                      '%d body cycles followed by same-playlist suffix' % policy)
