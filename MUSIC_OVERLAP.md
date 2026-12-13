@@ -150,11 +150,14 @@ arrangement plays, so the switch's own transition rules never apply. Weighted
 or random switches, switches with properties and switches inside the
 playlist are still rejected.
 A clip whose authored source length differs from the decoded media by up to
-10 ms (and at most 0.1% of the media) is accepted when its played region,
-after any end trim, ends inside the decoded media, since the differing tail
-is never played. Such differences can follow resampling and codec block
-alignment. Repeating clips and larger or reachable mismatches are still
-rejected.
+10 ms (and at most 0.1% of the media) is accepted. Such differences can
+follow resampling and codec block alignment. Extra decoded samples past the
+clip end are never played; when the media ends first, the clip plays it to
+its end and the rest of the clip region is silent, as when the game's voice
+runs out of data. A repeating clip seeks on the authored clock (a negative
+begin trim counts back from the authored length, as the regular TXTP does)
+and wraps where the decoded data ends; its volume automation keeps the clip
+clock. Larger mismatches are still rejected.
 The GUI and bank-to-audio integration still require local validation.
 
 
@@ -234,6 +237,17 @@ and runtime validation; no new PCM results are implied.
   can never fire in the arrangement.
 * Media on another drive than the output folder is written with an absolute
   path (no relative path exists between drives).
+* A music track with no clips and no sources is silent. A track that has
+  sources but no clips stays undecided.
+* A random or sequence-step music track with a single subtrack plays it on
+  every step, with its volume, like a normal track.
+* A segment without tracks, or with only silent ones, is silence that takes
+  its time (the regular TXTP leaves it out). It is timed on the format of the
+  arrangement's other media.
+* A best-match switch whose recorded target is itself a music switch is
+  resolved when that inner switch is resolved too.
+* An infinite loop inside a repeated group never returns, so the group's
+  later plays are unreachable, as are entries after an infinite loop.
 
 Two equally specific rules with different effects and a pre-entry that would
 start before the playlist are still skipped.

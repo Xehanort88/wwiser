@@ -73,9 +73,10 @@ class AutoTests(unittest.TestCase):
         inner = node(type='SS',loop=1,children=[leaf(2),leaf(3)])
         outer = node(type='SC',loop=0,children=[leaf(1),inner])
         self.assertEqual(a.discover(manifest(outer)),(9,[1,2,1,3],0,False))
-        # An infinitely looping child traps the step group.
+        # An infinitely looping child traps the step group: its first play
+        # never returns, so later plays and children are unreachable.
         trap = node(type='SS',loop=0,children=[leaf(2,0),leaf(3)])
-        with self.assertRaises(ValueError): a.discover(manifest(trap))
+        self.assertEqual(a.discover(manifest(trap)),(9,[2],0,False))
         trap = node(type='SS',loop=1,children=[leaf(2,0),leaf(3)])
         self.assertEqual(a.discover(manifest(leaf(1),trap)),(9,[1,2],1,False))
 

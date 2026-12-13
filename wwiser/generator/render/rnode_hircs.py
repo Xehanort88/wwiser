@@ -402,12 +402,19 @@ class RN_CAkMusicSegment(RN_CAkHircNode):
 class RN_CAkMusicTrack(RN_CAkHircNode):
 
     def _render_txtp(self, bnode, txtp):
-        if bnode.type in (1, 2):
+        # One subtrack plays on every step: only a choice of several varies.
+        if bnode.type in (1, 2) and len(bnode.subtracks) > 1:
             txtp.mark_overlap_issue("%s music track %s" % ('random' if bnode.type == 1 else 'sequence-step', bnode.sid))
         if not bnode.subtracks: #empty / no clips
-            txtp.mark_overlap_issue("music track %s has no rendered clips" % bnode.sid)
+            # A track without clips or sources is a silent track and plays
+            # nothing; only leftover source data leaves it uncertain.
+            if bnode.unreachables:
+                txtp.mark_overlap_issue("music track %s has no rendered clips" % bnode.sid)
             return
         config = self._calculate_config(bnode, txtp)
+        if bnode.type in (1, 2) and len(bnode.subtracks) == 1:
+            # random or sequence step over one subtrack: always that one
+            config.overlap_role = 'single_step_music_track'
 
         # musictrack can play in various ways
         if   bnode.type == 0: #normal (plays one subtrack, N aren't allowed)

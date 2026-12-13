@@ -153,13 +153,67 @@ class ClipTests(unittest.TestCase):
         self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans], [(0, 100000, 0)])
         self.assertEqual(trailing, 0)
 
-    def test_length_difference_still_rejected_when_reachable_or_large(self):
+    def test_untrimmed_clip_tolerates_slightly_shorter_media(self):
+        # Authored length 100000, decoded media 99997: the media plays to its
+        # end and the last three samples of the clip region are silent.
+        long = dict(duration=100000)
+        for clips in ((clip(1, **long),), (clip(1, **long), clip(2, **long)),
+                      (clip(1, end=-2, **long),)):
+            s = w.prepare(segment(*clips, duration=100000, exit=90000),
+                          {1: media(1, 99997), 2: media(2, 99997)})
+            self.assertEqual(s['t'], 100000)
+        s = w.prepare(segment(clip(1, **long), duration=100000, exit=90000),
+                      {1: media(1, 99997)})
+        spans, trailing = c.expand(w.schedule([s], [rule()])[0])
+        self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans], [(0, 99997, 0)])
+        self.assertEqual(trailing, 3)
+
+    def test_repeating_clip_wraps_where_slightly_shorter_media_ends(self):
+        # Authored length 100000 extended by 500, decoded media 99997: the
+        # source wraps at its decoded end, as the game's voice loops its data.
+        s = w.prepare(segment(clip(1, duration=100000, end=500), duration=100500, exit=90000),
+                      {1: media(1, 99997)})
+        spans, trailing = c.expand(w.schedule([s], [rule()])[0])
+        self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans],
+                         [(0, 99997, 0), (0, 503, 99997)])
+        self.assertEqual(trailing, 0)
+
+    def test_negative_begin_seeks_on_the_authored_clock(self):
+        # Authored length 100000, decoded media 99990, clip starting 500
+        # before the source: it seeks to 99500 as the game does (counting
+        # from the start of the file), plays the 490 decoded samples left,
+        # then wraps where the data ends.
+        s = w.prepare(segment(clip(1, play=500, begin=-500, duration=100000),
+                              duration=100500, exit=90000), {1: media(1, 99990)})
+        spans, trailing = c.expand(w.schedule([s], [rule()])[0])
+        self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans],
+                         [(99500, 99990, 0), (0, 99990, 490), (0, 20, 100480)])
+        self.assertEqual(trailing, 0)
+        # A start in the authored tail that the media lacks is refused.
+        with self.assertRaises(ValueError):
+            w.prepare(segment(clip(1, play=5, begin=-5, duration=100000),
+                              duration=100500, exit=90000), {1: media(1, 99990)})
+        # A begin trim past the source end starts in a later pass: the usual
+        # wrap with equal lengths, refused when the lengths differ.
+        s = w.prepare(segment(clip(1, play=-100500, begin=100500, end=1500, duration=100000),
+                              duration=1000, entry=0, exit=1000), {1: media(1, 100000)})
+        spans, _ = c.expand(w.schedule([s], [rule()])[0])
+        self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans], [(500, 1500, 0)])
+        with self.assertRaises(ValueError):
+            w.prepare(segment(clip(1, play=-100500, begin=100500, end=1500, duration=100000),
+                              duration=1000, entry=0, exit=1000), {1: media(1, 99990)})
+        # Equal lengths keep the usual wrap.
+        s = w.prepare(segment(clip(1, play=500, begin=-500, duration=100000),
+                              duration=100500, exit=90000), {1: media(1, 100000)})
+        spans, _ = c.expand(w.schedule([s], [rule()])[0])
+        self.assertEqual([(lo, hi, pad) for _, lo, hi, pad in spans],
+                         [(99500, 100000, 0), (0, 100000, 500)])
+
+    def test_length_difference_still_rejected_when_large(self):
         bad = (
-            (clip(1, duration=100000), 99997),             # media ends before the clip does
-            (clip(1, duration=100000, end=-2), 99997),     # trimmed end 99998 past media
             (clip(1, duration=100000, end=-20000), 99985), # 15 samples exceeds 10 ms
             (clip(1, duration=100000), 100015),            # 15 samples exceeds 10 ms
-            (clip(1, duration=100000, end=1), 99997),      # repeats need an exact length
+            (clip(1, duration=100000, end=1), 99985),      # repeat, 15 samples exceeds 10 ms
         )
         # The proportional limit on its own: 3 samples is 3% of a short clip.
         self.assertFalse(c.length_matches(clip(1, duration=100), 103, 1000, w.frames))

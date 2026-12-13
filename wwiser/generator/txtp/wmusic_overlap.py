@@ -109,6 +109,10 @@ def capture(root, issues=(), include_segment=False, scope=None):
                                               s.unreachable or not src or
                                               src.plugin_id is not None or
                                               src.plugin_external or src.plugin_wmid))
+            if s.silent and not src:
+                # wwiser's silence placeholder: a segment without tracks (or
+                # a switch track's default without one, refused in select)
+                d['clip']['placeholder'] = True
             # Use the existing wwiser envelope conversion before simplification.
             # Only supported volume/fade automation is carried into the audition.
             if s.automations and src and src.version:
@@ -230,7 +234,10 @@ def resolved_switch(n, objects):
     target = n.get('switch_target')
     # Bank-qualified identity: the rendered child must come from the
     # switch's own bank, so its ID cannot name another bank's object.
-    if (target is None or target not in (child['playlist'], child['segment'])
+    # The target may itself be a music switch, which must pass this check too.
+    rendered = (child['playlist'], child['segment'],
+                child.get('switch_id') if child['switch'] else None)
+    if (target is None or target not in rendered
             or child.get('bank') != n['bank']
             or n['playlist'] is not None or n['segment'] is not None or 'clip' in n
             or n['gain'] or n['delay'] or n['dynamic'] or n['event']
@@ -258,7 +265,8 @@ def valid_track_attenuation(n):
     A state/RTPC-controlled (dynamic) track plays at its default volume,
     or is silent at or below SILENCE_DB, exactly like the legacy recipe.
     """
-    return (n.get('role') == 'normal_music_track' and not n['delay']
+    return (n.get('role') in ('normal_music_track', 'single_step_music_track')
+            and not n['delay']
             and not n['event'] and not n['switch']
             and math.isfinite(n['gain']) and -GAIN_LIMIT <= n['gain'] <= GAIN_LIMIT)
 
@@ -327,8 +335,9 @@ def select(manifest, playlist, ids):
         if any((unsafe(n) and not valid_track_attenuation(n) and not (n is s and segment_state_only(n)))
                or n['switch'] or n['playlist'] is not None
                or (n is not s and n['segment'] is not None)
-               or (not n['children'] and 'clip' not in n)
-               or n['type'] in ('RC', 'RS', 'SS') or n['loop'] not in (None, 1)
+               or (not n['children'] and 'clip' not in n and n is not s)
+               or (n['type'] in ('RS', 'SS') and len(n['children']) != 1)
+               or n['type'] == 'RC' or n['loop'] not in (None, 1)
                or (len(n['children']) > 1 and n['type'] != 'L')
                for n in nodes):
             raise ValueError("unsupported segment path")
@@ -356,7 +365,14 @@ def select(manifest, playlist, ids):
             for ch in n['children']:
                 yield from collect(ch, gain, state, default, outer)
         clips = list(collect(s))
-        if not clips or any(c['unsupported'] for c in clips):
+        # A segment with no tracks or only empty ones is authored silence
+        # that still takes its time (legacy TXTP omits it or writes a
+        # silence placeholder).
+        silent_segment = nodes == [s] or (
+            len(nodes) == 2 and nodes[1].get('clip', {}).get('placeholder', False))
+        if silent_segment:
+            clips = []
+        if (not clips and not silent_segment) or any(c['unsupported'] for c in clips):
             raise ValueError("unsupported or missing clip")
         if any(c['automation'] and 'envelopes' not in c for c in clips):
             raise ValueError("unsupported or old-schema clip automation")
@@ -417,7 +433,9 @@ def retime_silent(segments, media):
 
 def prepare(segment, media):
     """Retain exact simple-source output, otherwise prepare clip windows."""
-    if 'clips' not in segment:
+    if segment.get('clips') == []:
+        result = _prepare_silent(segment, media)
+    elif 'clips' not in segment:
         result = _prepare_simple(segment, media)
     else:
         result = None
@@ -435,6 +453,20 @@ def prepare(segment, media):
     if segment.get('initial_delay_ms'):
         result['initial_delay'] = frames(segment['initial_delay_ms'], result['rate'])
     return result
+
+
+def _prepare_silent(segment, media):
+    """A segment without clips: timing only, on the arrangement's format."""
+    formats = {(m['rate'], m['channels']) for m in media.values()}
+    if len(formats) != 1:
+        raise ValueError("silent segment needs one reference format")
+    rate, channels = next(iter(formats))
+    if rate <= 0:
+        raise ValueError("invalid media metadata")
+    t, e, x = [frames(segment[k], rate) for k in ('duration', 'entry', 'exit')]
+    if not 0 <= e <= x <= t or t <= 0:
+        raise ValueError("invalid segment cues")
+    return dict(id=segment['id'], t=t, e=e, x=x, rate=rate, channels=channels, clips=[])
 
 
 def _prepare_simple(segment, media):

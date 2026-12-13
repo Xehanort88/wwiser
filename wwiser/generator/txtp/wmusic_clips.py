@@ -6,22 +6,58 @@ MAX_PIECES = 512
 
 # Banks store the authored source length, which can differ slightly from the
 # decoded media (for example after resampling and codec block alignment).
-# A non-repeating clip whose played region (after any end trim) ends inside
-# the decoded media never reaches the differing tail, so a small difference
-# is tolerated there: at most 10 ms and at most 0.1% of the media. Larger
+# A non-repeating clip tolerates a small difference: at most 10 ms and at most
+# 0.1% of the media. Extra decoded samples past the clip end are never played;
+# when the media ends first, the clip plays it to its end and the rest of the
+# clip region is silent, as when the game's voice runs out of data. Larger
 # differences still suggest the wrong media.
 TRIMMED_LENGTH_TOLERANCE_SECONDS = 0.01
 TRIMMED_LENGTH_TOLERANCE_RATIO = 0.001
 
 
-def length_matches(clip, samples, rate, frames):
+def length_matches(clip, samples, rate, frames, repeated=False):
+    """Whether the authored clip length fits the decoded media."""
     mismatch = abs(frames(clip['duration'], rate) - samples)
-    if mismatch <= 1:
+    # One frame of rounding, except where repeats would accumulate it.
+    if mismatch == 0 or (mismatch <= 1 and not repeated):
         return True
     limit = min(rate * TRIMMED_LENGTH_TOLERANCE_SECONDS,
                 samples * TRIMMED_LENGTH_TOLERANCE_RATIO)
-    return (clip['end'] <= 0 and mismatch <= limit
-            and frames(clip['duration'] + clip['end'], rate) <= samples)
+    # A repeating clip wraps where the decoded data ends, as the game's voice
+    # loops its own data. Its automation keeps the clip clock (verified
+    # against the authored length), which the wrap point does not move.
+    return (repeated or clip['end'] <= 0) and mismatch <= limit
+
+
+def first_read(clip):
+    """Decoded position where a repeat starts (on the authored clock).
+
+    A begin trim past the source end starts in a later pass; with lengths
+    that differ, which length those passes take is unknown, so such a start
+    is reported as past the media (and refused).
+    """
+    begin, samples = clip['begin'], clip['samples']
+    declared = clip.get('declared', samples)
+    if begin < 0:
+        return begin % declared
+    if begin < declared or declared == samples:
+        return begin % samples if declared == samples else begin
+    return samples
+
+
+def read_offset(clip, pos):
+    """Decoded read position at authored source position pos of a repeat.
+
+    The source starts where its authored clock puts it (a negative begin trim
+    counts back from the authored length), then wraps where the decoded data
+    ends. Both lengths are equal unless they differ within the tolerance.
+    """
+    samples, begin = clip['samples'], clip['begin']
+    first = first_read(clip)
+    elapsed = pos - begin
+    if elapsed < samples - first:
+        return first + elapsed
+    return (elapsed - (samples - first)) % samples
 
 
 def prepare(segment, media, frames, media_key=lambda c: c['media']):
@@ -44,10 +80,7 @@ def prepare(segment, media, frames, media_key=lambda c: c['media']):
         samples = m['samples']
         repeated = source_start < 0 or frames(c['end'], rate) > 0
         source_end = declared_end if repeated else min(samples, declared_end)
-        if repeated:
-            length_ok = frames(c['duration'], rate) == samples
-        else:
-            length_ok = length_matches(c, samples, rate, frames)
+        length_ok = length_matches(c, samples, rate, frames, repeated)
         if (samples <= 0 or start < 0 or not length_ok
                 or source_start >= source_end):
             raise ValueError('unsupported clip trim, duration or repetition')
@@ -57,6 +90,11 @@ def prepare(segment, media, frames, media_key=lambda c: c['media']):
         length = source_end - source_start
         item = dict(start=start, stop=start+length, begin=source_start,
                     repeated=repeated, envelopes=env, gain_db=c.get('gain_db', 0), **m)
+        if repeated:
+            item['declared'] = frames(c['duration'], rate)
+            if first_read(item) >= samples:
+                # Starts in an authored tail the decoded media lacks.
+                raise ValueError('unsupported clip trim, duration or repetition')
         if c.get('silent'):
             item['silent'] = True
         if repeated and (c.get('automation') or env):
@@ -101,7 +139,7 @@ def expand(spans, allow_silent=False):
                     delay = pad+lo-begin
                     raw = dict(c, begin=0)
                     while remaining:
-                        offset = pos % c['samples']
+                        offset = read_offset(c, pos)
                         count = min(remaining, c['samples']-offset)
                         piece = raw
                         if fades or c.get('clip_groups'):

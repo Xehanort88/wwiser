@@ -104,7 +104,14 @@ def discover(manifest, ordered_random=False, *, body=None, report=None):
             part, loop_at = play(n)
             if loop_at is not None:
                 if count != 1:
-                    raise ValueError('nested repetition around an infinite loop')
+                    if body is not None:
+                        raise ValueError('nested repetition around an infinite loop')
+                    # The inner infinite loop never returns, so later plays
+                    # of this repetition are unreachable (as with entries
+                    # after an infinite loop).
+                    start = (len(seq) + loop_at[0], len(seq) + loop_at[1])
+                    seq.extend(part)
+                    break
                 start = loop_at
             seq.extend(part)
             if len(seq) > LIMIT:

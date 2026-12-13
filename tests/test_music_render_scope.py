@@ -1,5 +1,7 @@
 """Branches that play nothing, nested event delays, segment state volume,
-rules naming unplayed segments and media on another drive."""
+rules naming unplayed segments, media on another drive, empty and
+single-step tracks, nested switches, silent segments and infinite loops
+inside a repetition."""
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -7,6 +9,8 @@ from wwiser.generator.render import rnode_hircs as r
 from wwiser.generator.txtp import wmusic_overlap as w, wmusic_auto as a
 from test_music_auto import manifest, node, leaf
 from test_music_overlap import rule
+from test_music_clips import media
+from test_music_switch_branch import playlist, switch, objects
 
 
 class Value(object):
@@ -151,6 +155,127 @@ class MediaPathTests(unittest.TestCase):
             name = w.media_name('/music/wem/1.wem', '/out/out.txtp')
         self.assertTrue(name.replace('\\', '/').endswith('/music/wem/1.wem'))
         self.assertNotIn('..', name)
+
+
+def render_track(type, subtracks, unreachables=()):
+    rn = r.RN_CAkMusicTrack()
+    rn._ws = MagicMock()
+    bnode = MagicMock(type=type, sid=580270013, subtracks=list(subtracks),
+                      unreachables=list(unreachables))
+    txtp, config = MagicMock(), MagicMock(overlap_role=None)
+    with patch.object(rn, '_calculate_config', return_value=config), \
+         patch.object(rn, '_render_clips') as clips:
+        rn._render_txtp(bnode, txtp)
+    return txtp, config, clips
+
+
+class TrackTests(unittest.TestCase):
+    def test_track_without_clips_or_sources_is_silent(self):
+        txtp, _, clips = render_track(0, [])
+        txtp.mark_overlap_issue.assert_not_called()
+        clips.assert_not_called()
+
+    def test_track_with_only_unused_sources_stays_undecided(self):
+        txtp, _, _ = render_track(0, [], unreachables=['source'])
+        txtp.mark_overlap_issue.assert_called_once()
+
+    def test_single_subtrack_step_track_is_deterministic(self):
+        for type in (1, 2):
+            with self.subTest(type=type):
+                txtp, config, clips = render_track(type, ['sub0'])
+                txtp.mark_overlap_issue.assert_not_called()
+                self.assertEqual(config.overlap_role, 'single_step_music_track')
+                clips.assert_called_once()
+
+    def test_step_track_with_several_subtracks_stays_undecided(self):
+        for type in (1, 2):
+            with self.subTest(type=type):
+                txtp, config, _ = render_track(type, ['sub0', 'sub1'])
+                txtp.mark_overlap_issue.assert_called_once()
+                self.assertIsNone(config.overlap_role)
+
+    def test_single_step_track_volume_is_accepted(self):
+        l = leaf(1)
+        seg = l['children'][0]
+        seg['children'] = [node(type='SS', role='single_step_music_track', gain=-8.0,
+                                children=[node(type='L', children=seg['children'])])]
+        clip = w.select(manifest(l), 9, [1])[1][0]['clips'][0]
+        self.assertEqual(clip['gain_db'], -8.0)
+        seg['children'][0]['role'] = None
+        with self.assertRaises(ValueError):
+            w.select(manifest(l), 9, [1])
+        seg['children'][0].update(role='single_step_music_track', children=[
+            node(type='L', children=[node(clip=dict(leaf(1)['children'][0]['children'][0]['clip']))]),
+            node(type='L', children=[node(clip=dict(leaf(2)['children'][0]['children'][0]['clip']))])])
+        with self.assertRaises(ValueError):
+            w.select(manifest(l), 9, [1])
+
+
+class NestedSwitchTests(unittest.TestCase):
+    def test_target_may_be_a_resolved_music_switch(self):
+        inner = switch(playlist(300), switch_id=200, switch_target=300)
+        self.assertTrue(w.resolved_switch(switch(inner), objects()))
+
+    def test_other_switch_or_bank_is_not_the_target(self):
+        inner = switch(playlist(300), switch_id=201, switch_target=300)
+        self.assertFalse(w.resolved_switch(switch(inner), objects()))
+        inner = switch(playlist(300), switch_id=200, switch_target=300, bank=18)
+        self.assertFalse(w.resolved_switch(switch(inner), objects()))
+        # A switch that is not a switch: its stale ID is ignored.
+        inner = dict(switch(playlist(300), switch_id=200), switch=False)
+        self.assertFalse(w.resolved_switch(switch(inner), objects()))
+
+
+class InfiniteInsideRepetitionTests(unittest.TestCase):
+    def test_later_plays_of_the_repetition_are_unreachable(self):
+        group = node(type='SC', loop=3, children=[leaf(1), leaf(2, 0)])
+        self.assertEqual(a.discover(manifest(group)), (9, [1, 2], 1, False))
+        group = node(type='SC', loop=0, children=[leaf(1), leaf(2, 0)])
+        self.assertEqual(a.discover(manifest(leaf(3), group)), (9, [3, 1, 2], 2, False))
+
+    def test_nested_body_expansion_still_refused(self):
+        group = node(type='SC', loop=3, children=[leaf(1), leaf(2, 0)])
+        with self.assertRaisesRegex(ValueError, 'nested repetition'):
+            a.discover(manifest(group), body=2)
+
+
+def silent(sid, placeholder=False):
+    s = node(segment=sid, duration=50, entry=0, exit=50)
+    if placeholder:
+        s['children'] = [node(type='snd', clip=dict(
+            media=None, bank=None, extension=None, play=0, begin=0, end=0, duration=0,
+            automation=False, unsupported=True, placeholder=True))]
+    return node(loop=1, children=[s])
+
+
+class SilentSegmentTests(unittest.TestCase):
+    def test_silent_segment_takes_its_time(self):
+        for placeholder in (False, True):
+            with self.subTest(placeholder=placeholder):
+                m = manifest(leaf(1), silent(2, placeholder), leaf(3, 0))
+                self.assertEqual(a.discover(m), (9, [1, 2, 3], 2, False))
+                rules, items = w.select(m, 9, [1, 2, 3])
+                self.assertEqual(items[1]['clips'], [])
+                prepared = [w.prepare(s, {1: media(1, 120), 3: media(3, 120)}) for s in items]
+                self.assertEqual((prepared[1]['t'], prepared[1]['rate']), (50, 1000))
+                windows = w.schedule(prepared, rules, loop=True, loop_from=2)
+                text = w.txtp(windows, 'out.txtp', loop=True)
+                # 1 exits at 100, the silent segment runs 0-50 from there and
+                # 3 enters (at 10) when it ends: 3 starts at 140.
+                self.assertIn('#p 140', text)
+
+    def test_placeholder_beside_a_track_is_refused(self):
+        m = manifest(leaf(1), leaf(3, 0))
+        seg = m['tree']['children'][0]['children'][0]['children'][0]
+        seg['type'] = 'L'  # a segment layers its tracks
+        seg['children'].append(silent(2, True)['children'][0]['children'][0])
+        with self.assertRaisesRegex(ValueError, 'unsupported or missing clip'):
+            w.select(m, 9, [1, 3])
+
+    def test_silent_segment_needs_a_reference_format(self):
+        items = w.select(manifest(silent(2), leaf(3, 0)), 9, [2, 3])[1]
+        with self.assertRaisesRegex(ValueError, 'reference format'):
+            w.prepare(items[0], {})
 
 
 if __name__ == '__main__':
