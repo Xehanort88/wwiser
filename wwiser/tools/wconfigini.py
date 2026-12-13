@@ -6,7 +6,8 @@ _DEFAULT_SECTION = 'wwiser'
 
 class ConfigIni(object):
     def __init__(self):
-        self._config = configparser.ConfigParser()
+        # no interpolation: values such as filters may contain '%'
+        self._config = configparser.ConfigParser(interpolation=None)
 
         # ignored if file doesn't exist
         self._config.read('wwiser.ini')

@@ -202,6 +202,9 @@ class Gui(object):
 
         self.cfg = wconfigini.ConfigIni()
         self._restore_overlap_paths()
+        self._restore_settings()
+        # closing the window saves the settings too
+        self.root.protocol('WM_DELETE_WINDOW', self._exit)
 
         self._thread_banks = None
         self._thread_dump = None
@@ -562,6 +565,46 @@ class Gui(object):
                 logging.info("config: can't remember path for %s", field)
         self.cfg.update()
 
+    # Every other option is remembered in wwiser.ini as well, except the
+    # language, whose choices depend on the banks loaded.
+    SETTINGS_SKIPPED = ('txtp_lang',)
+
+    def _setting_fields(self):
+        return [field for field in self._fields
+                if field not in self.SETTINGS_SKIPPED and field not in self.OVERLAP_PATHS]
+
+    def _restore_settings(self):
+        for field in self._setting_fields():
+            value = self.cfg.get(field)
+            if value is None:
+                continue
+            var = self._fields[field]
+            try:
+                if isinstance(var.get(), bool):
+                    var.set(value.strip().lower() in ('1', 'true', 'yes', 'on'))
+                elif hasattr(var, 'cget') and value not in var.cget('values'):
+                    continue  # a list choice that no longer exists
+                else:
+                    var.set(value)
+            except (tk.TclError, ValueError):
+                logging.info("config: can't restore %s", field)
+        if self._get_item('log'):
+            self._change_log()
+
+    def _remember_settings(self):
+        for field in self._setting_fields():
+            try:
+                value = self._fields[field].get()
+            except (tk.TclError, ValueError):
+                continue  # not a valid value right now: keep the saved one
+            if isinstance(value, bool):
+                value = 'true' if value else 'false'
+            try:
+                self.cfg.set(field, str(value))
+            except ValueError:
+                logging.info("config: can't remember %s", field)
+        self.cfg.update()
+
     def _setup_log(self):
         self._sep(self.root).pack(side=tk.TOP, fill=tk.X, pady=5)
 
@@ -917,6 +960,7 @@ class Gui(object):
 
 
     def _generate_txtp(self):
+        self._remember_settings()
         self._run(self._generate_txtp_start)
 
     def _generate_txtp_start(self):
@@ -1045,6 +1089,10 @@ class Gui(object):
             wlogs.setup_gui_logging(self.txt_log)
 
     def _exit(self):
+        try:
+            self._remember_settings()
+        except Exception as exc:
+            logging.info("config: settings not saved: %s", exc)
         if self.names:
             self.names.close()
         if self.viewer:
