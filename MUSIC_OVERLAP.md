@@ -95,14 +95,16 @@ Copies are reused while that record matches, rewritten when the source
 changes, and a file there that wwiser did not record is never replaced.
 Recipes using copies are labelled `-resampled-candidate` and list them in a
 leading comment. Without the option nothing is written and the playlist is
-skipped as before. With the option, a regular TXTP of a music playlist
-that mixes sample rates is also pointed at the same copies for its
+skipped as before. With the option, any regular TXTP written in the same run
+that mixes sample rates (playlists, transition segments) is also pointed at
+the same copies for its
 other-rate media lines (highest rate wins) and gets a trailing
 `# - resampled to ... Hz` comment, so it plays at the right speed too.
 Nothing else in it changes: the regular writer gives times in seconds,
 which the copies keep. A regular TXTP is left as written when its media is
-not found from its folder, a time is given in samples, or channel counts
-differ. Without the option regular TXTPs are unchanged and still play the
+not found from its folder, a time is given in samples, channel counts
+differ, or the other-rate part is media inside a bank (`#s` subsong); bank
+media is probed by its subsong. Without the option regular TXTPs are unchanged and still play the
 other-rate media sample for sample at the output rate.
 
 Transition fades: when a selected edge has an authored source fade-out or

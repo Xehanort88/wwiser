@@ -145,6 +145,7 @@ LEGACY_MEDIA = re.compile(r'^(\s*)(?![#?]|\w+\s*=)(\S.*?)((?:\s+#.*)?)$')
 # Time modifiers (trims, body, padding, loop points): seconds have a '.' or
 # ':', a bare integer counts samples.
 LEGACY_TIME = re.compile(r'#[bBrRpPI]((?:\s+-?[0-9.:]+)+)')
+LEGACY_SUBSONG = re.compile(r'#s\s*(\d+)')
 
 
 class AutoOverlap:
@@ -379,13 +380,14 @@ class AutoOverlap:
             times = [v for g in LEGACY_TIME.findall(m.group(3)) for v in g.split()]
             if any('.' not in v and ':' not in v and v.strip('-0') for v in times):
                 return []  # a time in samples would change with the rate
-            if path not in self.probes:
-                self.probes[path] = overlap.probe(self.cli, path)
-            media[n] = self.probes[path]
+            sub = LEGACY_SUBSONG.search(m.group(3))
+            media[n] = self.legacy_probe(path, int(sub.group(1)) if sub else None)
         rates = {i['rate'] for i in media.values()}
         if len(rates) < 2 or len({i['channels'] for i in media.values()}) != 1:
             return []
         target, names = max(rates), []
+        if any(i['rate'] != target and i.get('subsong') for i in media.values()):
+            return []  # media inside a bank (subsong) has no resampled copy
         for n, info in media.items():
             if info['rate'] == target:
                 continue
@@ -402,6 +404,23 @@ class AutoOverlap:
         part.write_text(text, encoding='utf-8')
         os.replace(part, legacy)
         return names
+
+    def legacy_probe(self, path, subsong=None):
+        """Format of a regular TXTP media line (a bank's media by subsong)."""
+        key = (path, subsong)
+        if key not in self.probes:
+            if subsong:
+                out = subprocess.run([str(self.cli), '-m', '-s', str(subsong), str(path)], check=True,
+                                     capture_output=True, text=True, timeout=60).stdout
+                rate = re.search(r'^sample rate:\s*(\d+)', out, re.M)
+                channels = re.search(r'^channels:\s*(\d+)', out, re.M)
+                if not rate or not channels:
+                    raise ValueError('decoder metadata missing for subsong')
+                self.probes[key] = dict(path=str(path), subsong=subsong,
+                                        rate=int(rate.group(1)), channels=int(channels.group(1)))
+            else:
+                self.probes[key] = overlap.probe(self.cli, path)
+        return self.probes[key]
 
     def write(self, legacy, manifest, reason=None, title=None):
         legacy = Path(legacy)

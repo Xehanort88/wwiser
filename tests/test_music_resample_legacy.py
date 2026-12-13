@@ -78,3 +78,57 @@ class LegacyResampleTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LegacySubsongTests(unittest.TestCase):
+    # Media inside a bank is probed by its subsong, and is never resampled.
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name) / 'txtp'
+        self.out.mkdir()
+        for name in ('music.bnk', 'a.wem', 'b.wem'):
+            (Path(tmp.name) / name).write_bytes(b'x')
+        self.copied = []
+
+    def overlap(self, formats):
+        o = auto.AutoOverlap.__new__(auto.AutoOverlap)
+        o.probes = {}
+        o.legacy_probe = lambda path, subsong=None: dict(
+            path=str(path), subsong=subsong, channels=2, rate=formats[(Path(path).name, subsong)])
+        tool = self
+        class Stub:
+            def copy(self, info, target, folder):
+                tool.copied.append((Path(info['path']).name, target))
+                return dict(path=str(Path(folder) / r.FOLDER / (Path(info['path']).name + '.%d.wav' % target)))
+        o.resampler = Stub()
+        return o
+
+    def legacy(self, body):
+        path = self.out / 'a.txtp'
+        path.write_text(body + '\n', encoding='utf-8')
+        return path
+
+    def test_subsong_of_the_same_rate_is_not_mixed(self):
+        # Subsong 1 is 48 kHz, but the line plays subsong 4 (44.1 kHz), like a.wem.
+        path = self.legacy(' ../a.wem #i\n ../music.bnk #s4 #i  #v -4.0dB\ngroup = -L2')
+        before = path.read_bytes()
+        formats = {('a.wem', None): 44100, ('music.bnk', 4): 44100, ('music.bnk', 1): 48000}
+        self.assertEqual(self.overlap(formats).resample_legacy(path), [])
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_other_rate_subsong_leaves_the_recipe(self):
+        path = self.legacy(' ../b.wem #i\n ../music.bnk #s4 #i\ngroup = -L2')
+        before = path.read_bytes()
+        formats = {('b.wem', None): 48000, ('music.bnk', 4): 44100}
+        self.assertEqual(self.overlap(formats).resample_legacy(path), [])
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.copied, [])
+
+    def test_subsong_at_the_target_rate_is_kept(self):
+        path = self.legacy(' ../a.wem #i\n ../music.bnk #s2 #i\ngroup = -L2')
+        formats = {('a.wem', None): 44100, ('music.bnk', 2): 48000}
+        self.assertEqual(self.overlap(formats).resample_legacy(path), ['a.wem'])
+        lines = path.read_text(encoding='utf-8').splitlines()
+        self.assertEqual(lines[:3], [' %s/a.wem.48000.wav #i' % r.FOLDER, ' ../music.bnk #s2 #i', 'group = -L2'])
+        self.assertEqual(self.copied, [('a.wem', 48000)])
