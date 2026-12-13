@@ -110,8 +110,8 @@ def capture(root, issues=(), include_segment=False, scope=None):
                                               src.plugin_id is not None or
                                               src.plugin_external or src.plugin_wmid))
             if s.silent and not src:
-                # wwiser's silence placeholder: a segment without tracks (or
-                # a switch track's default without one, refused in select)
+                # wwiser's silence placeholder: a segment without tracks or
+                # a subtrack without clips (as a switch value may select)
                 d['clip']['placeholder'] = True
             # Use the existing wwiser envelope conversion before simplification.
             # Only supported volume/fade automation is carried into the audition.
@@ -364,15 +364,12 @@ def select(manifest, playlist, ids):
                 yield c
             for ch in n['children']:
                 yield from collect(ch, gain, state, default, outer)
-        clips = list(collect(s))
-        # A segment with no tracks or only empty ones is authored silence
-        # that still takes its time (legacy TXTP omits it or writes a
-        # silence placeholder).
-        silent_segment = nodes == [s] or (
-            len(nodes) == 2 and nodes[1].get('clip', {}).get('placeholder', False))
-        if silent_segment:
-            clips = []
-        if (not clips and not silent_segment) or any(c['unsupported'] for c in clips):
+        # wwiser's silence placeholder stands for a segment without tracks or
+        # a track subtrack without clips: both play nothing. A segment with
+        # no other clips is authored silence that still takes its time
+        # (legacy TXTP omits it or writes the placeholder).
+        clips = [c for c in collect(s) if not c.get('placeholder')]
+        if any(c['unsupported'] for c in clips):
             raise ValueError("unsupported or missing clip")
         if any(c['automation'] and 'envelopes' not in c for c in clips):
             raise ValueError("unsupported or old-schema clip automation")

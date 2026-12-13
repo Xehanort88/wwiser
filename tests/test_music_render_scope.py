@@ -264,11 +264,16 @@ class SilentSegmentTests(unittest.TestCase):
                 # 3 enters (at 10) when it ends: 3 starts at 140.
                 self.assertIn('#p 140', text)
 
-    def test_placeholder_beside_a_track_is_refused(self):
+    def test_placeholder_beside_a_track_plays_nothing(self):
+        # A switch value may select a subtrack without clips: silence.
         m = manifest(leaf(1), leaf(3, 0))
         seg = m['tree']['children'][0]['children'][0]['children'][0]
         seg['type'] = 'L'  # a segment layers its tracks
         seg['children'].append(silent(2, True)['children'][0]['children'][0])
+        items = w.select(m, 9, [1, 3])[1]
+        self.assertEqual([c['media'] for c in items[0]['clips']], [1])
+        # Other unsupported clips are still refused.
+        seg['children'][-1]['clip'] = dict(seg['children'][-1]['clip'], placeholder=False)
         with self.assertRaisesRegex(ValueError, 'unsupported or missing clip'):
             w.select(m, 9, [1, 3])
 

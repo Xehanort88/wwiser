@@ -117,6 +117,22 @@ class AutoFadeTests(unittest.TestCase):
         self.assertNotIn('=P@', text)
         self.assertNotIn('=p@', text)
 
+    def test_tied_rules_give_a_rule_order_candidate(self):
+        # Default row, then two Any -> Any rows with different fades: the
+        # bottom (last serialized) row is used, as a labelled candidate.
+        rules = [rule(), rule(dest_fade=[20, -15, 4]), rule(source_fade=[20, 10, 4])]
+        result, texts = self.generate(rules)
+        self.assertEqual(result['status'], 'generated', result)
+        name = 'Track.overlap-fade-candidate-rule-order-candidate.txtp'
+        self.assertEqual(list(texts), [name])
+        self.assertIn('#m0^1.0~0.0=T@-1~90+20~-1', texts[name])
+        self.assertNotIn('~1.0=T@', texts[name])  # the other row's fade-in
+
+    def test_tie_with_equal_effects_is_not_a_candidate(self):
+        rules = [rule(), rule(source_fade=[20, 10, 4]), rule(source_fade=[20, 10, 4])]
+        result, texts = self.generate(rules)
+        self.assertEqual(list(texts), ['Track.overlap-fade-candidate.txtp'])
+
     def test_zero_fade_output_is_unchanged(self):
         # Fades only on an edge that never plays (2 -> 1): plain path.
         rules = [rule(), rule(src=[2], dst=[1], source_fade=[20, 10, 4])]

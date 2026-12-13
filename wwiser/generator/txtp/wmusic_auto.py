@@ -10,6 +10,9 @@ from . import wmusic_resample as resample, wmusic_fades as fades
 LIMIT = 128
 
 
+RULE_TIE = 'no unique direct transition rule'
+
+
 def discover(manifest, ordered_random=False, *, body=None, report=None):
     """One isolated playlist, explicit finite repetitions, terminal infinite loop.
 
@@ -239,21 +242,37 @@ class AutoOverlap:
                 media, resampled = self.resampler.apply(segments, media, legacy.parent)
             media, retimed = overlap.retime_silent(segments, media)
             prepared = [bridges.prepare(s, media) for s in segments]
+            # Equally specific matching rules with different effects: Wwise
+            # searches the transition list bottom-to-top, so the last
+            # serialized one wins if serialized order is the list order
+            # (unproven, hence a candidate).
+            rule_order = False
             if not faded:
                 try:
                     windows = overlap.schedule(prepared, rules, looping, expanded_loop,
                                                allow_zero_bridge=bridged)
                 except ValueError as exc:
-                    if str(exc) != 'unsupported sync, fade or bridge' or not overlap.has_fades(rules):
+                    if str(exc) == RULE_TIE:
+                        faded = rule_order = True
+                    elif str(exc) != 'unsupported sync, fade or bridge' or not overlap.has_fades(rules):
                         raise
                     faded = True
             if faded:
                 # Transition fades on the selected edges: documented offsets
                 # (split model) and curves, the usual unique rule resolution.
-                windows = fades.schedule(prepared, rules, looping, fades.DOCUMENTED_MODEL,
-                                         expanded_loop, allow_zero_bridge=bridged,
-                                         curve_model=fades.DOCUMENTED_CURVES, last_match=False,
-                                         allow_delay=True, clip_linear=True)
+                def faded_windows(last_match):
+                    return fades.schedule(prepared, rules, looping, fades.DOCUMENTED_MODEL,
+                                          expanded_loop, allow_zero_bridge=bridged,
+                                          curve_model=fades.DOCUMENTED_CURVES,
+                                          last_match=last_match, allow_delay=True,
+                                          clip_linear=True)
+                try:
+                    windows = faded_windows(rule_order)
+                except ValueError as exc:
+                    if rule_order or str(exc) != RULE_TIE:
+                        raise
+                    rule_order = True
+                    windows = faded_windows(True)
             suffix = '.overlap-ordered-audition' if candidate else '.overlap'
             if found.get('step'):
                 # Legacy TXTP always plays a step group's first child (">1").
@@ -261,6 +280,9 @@ class AutoOverlap:
                 candidate = True
             if faded:
                 suffix += '-fade-candidate'
+                candidate = True
+            if rule_order:
+                suffix += '-rule-order-candidate'
                 candidate = True
             if bridged:
                 suffix += '-bridge-candidate'

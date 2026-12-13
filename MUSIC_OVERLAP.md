@@ -243,14 +243,19 @@ and runtime validation; no new PCM results are implied.
   every step, with its volume, like a normal track.
 * A segment without tracks, or with only silent ones, is silence that takes
   its time (the regular TXTP leaves it out). It is timed on the format of the
-  arrangement's other media.
+  arrangement's other media. A track whose switch value selects a subtrack
+  without clips is silent too.
 * A best-match switch whose recorded target is itself a music switch is
   resolved when that inner switch is resolved too.
 * An infinite loop inside a repeated group never returns, so the group's
   later plays are unreachable, as are entries after an infinite loop.
 
-Two equally specific rules with different effects and a pre-entry that would
-start before the playlist are still skipped.
+Two equally specific rules with different effects give a
+`-rule-order-candidate`: the authoring tool searches the transition list
+bottom-to-top, so the last serialized matching rule is used, assuming
+serialized order is the list order (not proven). A pre-entry that would start
+before the playlist itself is still skipped: whether the game delays the
+playlist or cuts the pre-entry short is unknown.
 
 ## Manual auditions in the GUI
 
