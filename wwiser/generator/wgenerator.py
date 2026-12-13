@@ -224,10 +224,16 @@ class Generator(object):
             self._report()
             auto = getattr(self._txtpcache, 'music_overlap_auto', None)
             if auto:
+                root = self._txtpcache.locator.get_txtp_rootpath() or '.'
                 try:
-                    auto.finish(self._txtpcache.locator.get_txtp_rootpath() or '.')
+                    auto.finish(root)
                 except (OSError, ValueError) as exc:
                     logging.warning('music overlap summary unavailable: %s', exc)
+                # List overlap files in !tags.m3u beside the regular ones.
+                tags = self._txtpcache.tags
+                if tags and tags.make_event:
+                    for path, title in auto.tag_entries(root):
+                        tags.add_tag_names(path, title)
 
         except Exception: # as e
             logging.warning("generator: PROCESS ERROR! (report)")

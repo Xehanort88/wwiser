@@ -41,6 +41,31 @@ class OutputTests(unittest.TestCase):
                 self.assertEqual(json.loads((root/'!music-overlap-summary.json').read_text()),summary)
                 self.assertFalse((root/'same.txtp').exists())
 
+    def test_tag_entries_and_short_duplicate_names(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t); (root/'decoder').touch(); (root/'1.wem').touch(); (root/'2.wem').touch()
+            m=manifest(leaf(1),leaf(2,0)); n=manifest(leaf(2),leaf(1,0))
+            def probe(cli,path): return dict(path=str(path),rate=1000,channels=2,samples=120)
+            with patch.object(a.overlap,'probe',side_effect=probe):
+                auto=a.AutoOverlap(root,root/'decoder')
+                auto.write(root/'bank-00001.txtp',m,title='Music_Play (State=A)')
+                d=auto.write_duplicate(root,'Music_Play (State=B)',n,short_prefix='bank')
+                self.assertTrue(d['output'].startswith('bank-dupe0001~'))
+                # The same duplicate again is still written once.
+                self.assertIsNone(auto.write_duplicate(root,'Music_Play (State=B)',n,short_prefix='bank'))
+                auto.write(root/'untitled.txtp',n)
+                auto.write(root/'skipped.txtp',m,reason='selectable variant')
+                auto.finish(root)
+                entries=dict(auto.tag_entries(root))
+                outputs=[r['output'] for r in auto.results if r['status']=='generated']
+                self.assertEqual(sorted(entries),sorted(outputs))
+                self.assertEqual(sorted(entries.values()),
+                                 ['Music_Play (State=A) [overlap]','Music_Play (State=B) [overlap]',
+                                  'untitled [overlap]'])
+                # Entries are relative to the tags folder.
+                self.assertEqual(dict(auto.tag_entries(root.parent)),
+                                 {str(Path(root.name)/k): v for k,v in entries.items()})
+
     def test_bank_qualified_mapping(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t); (root/'decoder').touch(); (root/'one.wem').touch(); (root/'two.wem').touch()

@@ -309,6 +309,11 @@ with generated, unchanged and skipped attempts and reasons. Selectable and
 external variants are recorded as skipped. Duplicate-only result records may
 name a logical base without a corresponding legacy file.
 
+With shorter names (`-te`, "Use shorter .txtp names and put full names in
+!tags.m3u"), every generated overlap file is listed in `!tags.m3u` too,
+titled with its event's full name and ` [overlap]`. A duplicate variant is
+then named `BANK-dupeNNNN~DIGEST`, numbered apart from the regular TXTPs.
+
 A media map can now use `"BANK_ID:MEDIA_ID": "relative/path.wem"` in addition
 to simple numeric keys. If a selected arrangement reuses a media ID across
 different banks, every occurrence requires an explicit qualified mapping;

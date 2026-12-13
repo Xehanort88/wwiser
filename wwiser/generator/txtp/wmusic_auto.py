@@ -1,6 +1,7 @@
 """Conservative automatic listening arrangements; never replace legacy TXTP."""
 import json
 import logging
+import os
 from pathlib import Path
 import subprocess
 from . import wmusic_overlap as overlap, wmusic_output as output, wmusic_bridges as bridges
@@ -156,6 +157,8 @@ class AutoOverlap:
         self.bridge_records = {}
         self.deferred = []
         self.finishing = False
+        self.titles = {}            # legacy path: full (long) name for tags
+        self.short_duplicates = 0
         for path in sorted(self.root.rglob('*')):
             if path.is_file() and path.stem.isdigit():
                 self.index.setdefault(path.name.lower(), []).append(path)
@@ -322,8 +325,10 @@ class AutoOverlap:
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
             return dict(status='skipped', reason=str(exc), existing_recipes=output.existing_recipes(legacy))
 
-    def write(self, legacy, manifest, reason=None):
+    def write(self, legacy, manifest, reason=None, title=None):
         legacy = Path(legacy)
+        if title:
+            self.titles[str(legacy)] = title
         if not reason and not self.finishing and bridges.referenced(manifest):
             self.deferred.append((legacy,manifest))
             return dict(status='deferred')
@@ -338,16 +343,33 @@ class AutoOverlap:
             logging.warning('music overlap result not written: %s', exc)
         return result
 
-    def write_duplicate(self, directory, name, manifest, reason=None):
+    def write_duplicate(self, directory, name, manifest, reason=None, short_prefix=None):
         # Do not touch the legacy writer's counters, tags or output names.
         base = output.duplicate_base(directory, name, manifest)
         key = (str(base.parent.resolve()), base.name)
         if key in self.duplicate_attempts:
             return
         self.duplicate_attempts.add(key)
+        if short_prefix:
+            # Shorter names (full names in !tags.m3u): an own counter.
+            self.short_duplicates += 1
+            short = '%s-dupe%04i' % (short_prefix, self.short_duplicates)
+            base = output.duplicate_base(directory, short, manifest)
         base.parent.mkdir(parents=True, exist_ok=True)
         overlap.write_manifest(base, manifest)
-        return self.write(base, manifest, reason)
+        return self.write(base, manifest, reason, title=name)
+
+    def tag_entries(self, root):
+        """(path relative to root, title) of each written overlap file."""
+        entries = []
+        for r in self.results:
+            if r['status'] not in ('generated', 'unchanged'):
+                continue
+            legacy = Path(r['legacy'])
+            title = self.titles.get(str(legacy)) or legacy.stem
+            path = os.path.relpath(legacy.parent / r['output'], root)
+            entries.append((path, '%s [overlap]' % title))
+        return entries
 
     def finish(self, directory):
         from collections import Counter

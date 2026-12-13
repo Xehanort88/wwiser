@@ -26,6 +26,10 @@ class Tags(object):
     def add_tag_names(self, shortname, longname):
         self._tag_names[shortname] = longname
 
+    def get_tag_name(self, filename):
+        """Full name of a written .txtp (itself without shorter names)."""
+        return self._tag_names.get(filename) or os.path.splitext(filename)[0]
+
     def set_locator(self, locator):
         self._locator = locator
 

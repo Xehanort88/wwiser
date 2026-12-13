@@ -187,7 +187,9 @@ class Txtp(object):
                 return
             outdir = self.txtpcache.locator.get_txtp_fullpath(self._node)
             reason = "selectable/external variant unsupported" if self.selected or self.external_path else None
-            auto.write_duplicate(outdir or '.', renamed, self._overlap_manifest, reason)
+            tags = self.txtpcache.tags
+            short = self._node.get_root().get_bankname() if tags and tags.shortevent else None
+            auto.write_duplicate(outdir or '.', renamed, self._overlap_manifest, reason, short_prefix=short)
         except Exception as exc:
             logging.warning("music overlap duplicate output failed: %s", exc)
 
@@ -264,7 +266,9 @@ class Txtp(object):
             if auto:
                 try:
                     reason = "selectable/external variant unsupported" if self.selected or self.external_path else None
-                    auto.write(outname, self._overlap_manifest, reason)
+                    tags = self.txtpcache.tags
+                    title = tags.get_tag_name(name) if tags else None
+                    auto.write(outname, self._overlap_manifest, reason, title=title)
                 except Exception as exc:
                     logging.warning("music overlap automatic output failed: %s", exc)
         return
