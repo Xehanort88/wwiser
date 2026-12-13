@@ -201,6 +201,7 @@ class Gui(object):
         self.parser.set_names(self.names)
 
         self.cfg = wconfigini.ConfigIni()
+        self._restore_overlap_paths()
 
         self._thread_banks = None
         self._thread_dump = None
@@ -519,13 +520,47 @@ class Gui(object):
 
     #----------------------------------------------------------------------
 
+    # Music overlap paths, remembered one by one in wwiser.ini.
+    OVERLAP_PATHS = ('overlap_media_dir', 'overlap_decoder', 'overlap_media_map', 'overlap_resampler')
+
+    def _overlap_initialdir(self, field):
+        """Folder a Browse dialog opens in: the field's own path (or last one)."""
+        for value in (self._get_item(field), self.cfg.get(field)):
+            if not value:
+                continue
+            folder = value if os.path.isdir(value) else os.path.dirname(value)
+            if folder and os.path.isdir(folder):
+                return folder
+        return None
+
     def _browse_overlap(self, field, directory):
+        # Without an initial folder each dialog would open wherever the last
+        # one was, so every field keeps its own.
+        options = dict(parent=self.root)
+        initialdir = self._overlap_initialdir(field)
+        if initialdir:
+            options['initialdir'] = initialdir
         if directory:
-            path = filedialog.askdirectory(parent=self.root)
+            path = filedialog.askdirectory(**options)
         else:
-            path = filedialog.askopenfilename(parent=self.root)
+            path = filedialog.askopenfilename(**options)
         if path:
             self._fields[field].set(path)
+            self._remember_overlap_paths()
+
+    def _restore_overlap_paths(self):
+        for field in self.OVERLAP_PATHS:
+            value = self.cfg.get(field)
+            if value and os.path.exists(value) and not self._get_item(field):
+                self._fields[field].set(value)
+
+    def _remember_overlap_paths(self):
+        for field in self.OVERLAP_PATHS:
+            try:
+                self.cfg.set(field, self._get_item(field) or '')
+            except ValueError: # '%' is not valid in an .ini value
+                logging.info("config: can't remember path for %s", field)
+        self.cfg.update()
 
     def _setup_log(self):
         self._sep(self.root).pack(side=tk.TOP, fill=tk.X, pady=5)
@@ -982,6 +1017,7 @@ class Gui(object):
 
             generator.set_tags(tags)
             if self._get_item('music_overlap_auto'):
+                self._remember_overlap_paths()
                 generator.set_music_overlap_auto(self._get_item('overlap_media_dir'),
                     self._get_item('overlap_decoder'), self._get_item('overlap_ordered_random'),
                     self._get_item('overlap_media_map'), self._get_item('overlap_resampler'))
