@@ -155,11 +155,23 @@ def check_manifest(manifest):
 
 
 def valid_action_delay(n):
-    return (n.get('role') == 'play_action' and not n['gain']
+    # A Play Event action's delay postpones its whole nested event.
+    return (n.get('role') in ('play_action', 'play_event_action') and not n['gain']
             and not n['dynamic'] and not n['event'] and not n['switch']
             and n['playlist'] is None and n['segment'] is None
             and n['loop'] in (None, 1) and len(n['children']) == 1
             and math.isfinite(n['delay']) and 0 <= n['delay'] <= 3200000)
+
+
+def segment_state_only(n):
+    """A segment whose volume may follow a state or RTPC but has no gain.
+
+    In the default game state it plays at 0 dB, as the legacy TXTP renders
+    it; the same default-state reading as a dynamic track.
+    """
+    return (n['segment'] is not None and n['dynamic'] and not n['gain']
+            and not n['delay'] and not n['event'] and not n['switch']
+            and not n.get('silenced_default'))
 
 
 def has_content(n):
@@ -283,7 +295,7 @@ def select(manifest, playlist, ids):
         raise ValueError("playlist absent, ambiguous, or has gain/delay/state")
     p, _, initial_delay = matches[0]
     def descendants(n, inherited=False):
-        bad = inherited or unsafe(n) or n['switch']
+        bad = inherited or (unsafe(n) and not segment_state_only(n)) or n['switch']
         if n is not p and n['playlist'] is not None:
             return  # a different rule scope
         if n['segment'] is not None:
@@ -295,6 +307,12 @@ def select(manifest, playlist, ids):
     # Recorded by the legacy writer after simplification (fake entries count).
     lone = bool(manifest.get('legacy_single_sound'))
     known = {n['segment'] for n, _ in available}
+    # Segment children of this playlist that no item plays: a rule naming
+    # one as its source or destination can never fire here.
+    own = objects.get((p.get('bank'), p['playlist'])) or {}
+    known |= {c.get('id') for c in own.get('children') or ()
+              if c.get('kind') == 'CAkMusicSegment' and c.get('status') == 'ok'
+              and c.get('bank') == p.get('bank')}
     for rule in p['rules']:
         if any(i not in known and i not in (0, -1, ANY)
                for i in rule['src'] + rule['dst']):
@@ -306,15 +324,18 @@ def select(manifest, playlist, ids):
             raise ValueError("segment absent, ambiguous, or unsafe path")
         s = candidates[0][0]
         nodes = list(walk(s))
-        if any((unsafe(n) and not valid_track_attenuation(n)) or n['switch'] or n['playlist'] is not None
+        if any((unsafe(n) and not valid_track_attenuation(n) and not (n is s and segment_state_only(n)))
+               or n['switch'] or n['playlist'] is not None
                or (n is not s and n['segment'] is not None)
                or (not n['children'] and 'clip' not in n)
                or n['type'] in ('RC', 'RS', 'SS') or n['loop'] not in (None, 1)
                or (len(n['children']) > 1 and n['type'] != 'L')
                for n in nodes):
             raise ValueError("unsupported segment path")
-        def collect(n, gain=0, state=False, default=False):
-            if n['gain'] or n['dynamic']:
+        def collect(n, gain=0, state=False, default=False, outer=False):
+            if n is s and segment_state_only(n):
+                outer = True
+            elif n['gain'] or n['dynamic']:
                 if not valid_track_attenuation(n) or gain or state:
                     raise ValueError("ambiguous or unsupported track gain")
                 gain, state = n['gain'], n['dynamic']
@@ -329,11 +350,11 @@ def select(manifest, playlist, ids):
                     c['silent'] = True
                 elif gain:
                     c['gain_db'] = gain
-                if state:
+                if state or outer:
                     c['state'] = True
                 yield c
             for ch in n['children']:
-                yield from collect(ch, gain, state, default)
+                yield from collect(ch, gain, state, default, outer)
         clips = list(collect(s))
         if not clips or any(c['unsupported'] for c in clips):
             raise ValueError("unsupported or missing clip")
@@ -539,6 +560,15 @@ def compile_windows(windows):
     return chunks, loop_start
 
 
+def media_name(path, output):
+    """Media path as written in the TXTP: relative to the output folder,
+    or absolute when they are on different drives (no relative path)."""
+    try:
+        return os.path.relpath(path, Path(output).resolve().parent)
+    except ValueError:
+        return str(Path(path).resolve())
+
+
 def txtp(windows, output, loop=False):
     lines = []
     chunks, loop_start = compile_windows(windows)
@@ -548,7 +578,7 @@ def txtp(windows, output, loop=False):
             lines.append("?.silence #i #b %d" % trailing)
             continue
         for s, begin, end, pad in spans:
-            name = os.path.relpath(s['path'], Path(output).resolve().parent)
+            name = media_name(s['path'], output)
             if any(ch in name for ch in ('#', '\n', '\r')) or name.startswith(('?', 'group =', 'mode =')):
                 raise ValueError("unsafe TXTP media name")
             envelopes = s.get('envelopes', [])

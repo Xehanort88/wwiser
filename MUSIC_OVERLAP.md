@@ -220,6 +220,24 @@ candidates separately. All new groupings and wrap semantics need decoder
 and runtime validation; no new PCM results are implied.
 
 
+## Branches that play nothing and other scope cases
+
+* A switch music track plays nothing when the TXTP's switch value has no
+  associated subtrack (an unset value still leaves the layer undecided).
+* A music switch branch whose target is neither one of the container's
+  children nor any object in the bank plays nothing.
+* A delay on a Play Event action postpones the whole nested event and is
+  treated like a Play action delay.
+* A segment whose volume follows a state or RTPC, without its own gain, plays
+  at its default volume like a dynamic track (`-state-candidate`).
+* A transition rule naming a segment child of the playlist that no item plays
+  can never fire in the arrangement.
+* Media on another drive than the output folder is written with an absolute
+  path (no relative path exists between drives).
+
+Two equally specific rules with different effects and a pre-entry that would
+start before the playlist are still skipped.
+
 ## Manual auditions in the GUI
 
 **Manual auditions (advanced)...**, under the experimental GUI options, opens

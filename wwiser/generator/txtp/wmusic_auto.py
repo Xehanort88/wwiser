@@ -70,7 +70,8 @@ def discover(manifest, ordered_random=False, *, body=None, report=None):
     def visit(n):
         nonlocal candidate
         if (n is not p and n['playlist'] is not None or n['switch']
-                or n['gain'] or n['delay'] or n['dynamic'] or n['event']
+                or n['gain'] or n['delay'] or n['event']
+                or (n['dynamic'] and not overlap.segment_state_only(n))
                 or any(n.get('loop_range', ()))):
             raise ValueError('unsupported playlist scope, property or loop variation')
         if (n['segment'] is None and not n['children'] and n['type'] == 'N'

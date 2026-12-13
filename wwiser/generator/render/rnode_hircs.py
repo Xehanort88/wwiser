@@ -109,6 +109,8 @@ class RN_CAkActionPlay(RN_CAkAction):
 class RN_CAkActionPlayEvent(RN_CAkAction):
     def _render_txtp(self, bnode, txtp):
         config = self._calculate_config(bnode, txtp)
+        # Its delay postpones the whole nested event, like a Play action's.
+        config.overlap_role = 'play_event_action'
 
         txtp.group_single(config)
         self._render_next_event(bnode.ntid, txtp)
@@ -210,14 +212,29 @@ class RN_CAkSound(RN_CAkHircNode):
 
 class RN_CAkMusicSwitchCntr(RN_CAkHircNode):
 
-    def _render_branch(self, txtp, config, ntid, path):
+    def _render_branch(self, txtp, config, ntid, path, bnode):
         if config.switch_id is not None:
             config.switch_target = ntid.value()
             config.switch_path = [(kind, group.value(), value.value())
                                   for kind, group, value in path]
         txtp.group_single(config)
-        self._render_next(ntid, txtp)
+        if not self._missing_non_child(bnode, ntid):
+            self._render_next(ntid, txtp)
         txtp.group_done()
+
+    def _missing_non_child(self, bnode, ntid):
+        """A branch target that is neither a child nor any object in the bank.
+
+        A music switch only plays its own children, so such a branch plays
+        nothing (rather than an object in some other bank).
+        """
+        tid = ntid.value()
+        nchildren = bnode.node.find(name='Children')
+        children = {n.value() for n in nchildren.finds(name='ulChildID')} if nchildren else set()
+        if tid == 0 or tid in children:
+            return False
+        bank_id = ntid.get_root().get_id()
+        return self._builder._get_bnode(bank_id, tid) is None
 
     def _render_txtp(self, bnode, txtp):
         config = self._calculate_config(bnode, txtp)
@@ -232,7 +249,7 @@ class RN_CAkMusicSwitchCntr(RN_CAkHircNode):
         # key 0, no depth (NMH3)
         if bnode.tree and bnode.tree.ntid:
             # rarely tree plays a single object with any state
-            self._render_branch(txtp, config, bnode.tree.ntid, ())
+            self._render_branch(txtp, config, bnode.tree.ntid, (), bnode)
             return
 
         ws = self._ws
@@ -253,7 +270,7 @@ class RN_CAkMusicSwitchCntr(RN_CAkHircNode):
                 npath, ntid = npath_combo
                 txtp.info.gamesyncs(npath)
 
-                self._render_branch(txtp, config, ntid, npath)
+                self._render_branch(txtp, config, ntid, npath, bnode)
             return
 
         else:
@@ -280,7 +297,7 @@ class RN_CAkMusicSwitchCntr(RN_CAkHircNode):
             ntid, ngvalue = bnode.gvalue_ntid[gvalue]
             txtp.info.gamesync(gtype, bnode.ngname, ngvalue)
 
-            self._render_branch(txtp, config, ntid, [(gtype, bnode.ngname, ngvalue)])
+            self._render_branch(txtp, config, ntid, [(gtype, bnode.ngname, ngvalue)], bnode)
             return
 
         return
@@ -434,10 +451,14 @@ class RN_CAkMusicTrack(RN_CAkHircNode):
 
             # get current gamesync
             gvalue = ws.gsparams.current(gtype, gname)
-            if gvalue is None or not gvalue in bnode.gvalue_indexes:
+            if gvalue is None:
                 # Fixed by the TXTP's gamesync path like a switch container;
-                # only an unset or unknown value leaves the layer undecided.
+                # only an unset value leaves the layer undecided.
                 txtp.mark_overlap_issue("unresolved switch music track %s" % bnode.sid)
+                return
+            if not gvalue in bnode.gvalue_indexes:
+                # A known value with no associated subtrack: the track plays
+                # nothing for this path (as the legacy TXTP renders it).
                 return
             indexes = bnode.gvalue_indexes[gvalue]
             ngvalue = bnode.gvalue_names[gvalue]
