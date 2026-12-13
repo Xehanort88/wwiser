@@ -3,6 +3,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 from . import wmusic_overlap as overlap, wmusic_output as output, wmusic_bridges as bridges
 from . import wmusic_resample as resample, wmusic_fades as fades
@@ -137,6 +138,13 @@ def discover(manifest, ordered_random=False, *, body=None, report=None):
     if len(ids) + (body-1)*(end-first) > LIMIT:
         raise ValueError('expanded body exceeds arrangement entry budget')
     return p['playlist'], ids[:first] + ids[first:end]*body + ids[end:], None, True
+
+
+# A regular TXTP media line: indent, media path, then modifiers or comments.
+LEGACY_MEDIA = re.compile(r'^(\s*)(?![#?]|\w+\s*=)(\S.*?)((?:\s+#.*)?)$')
+# Time modifiers (trims, body, padding, loop points): seconds have a '.' or
+# ':', a bare integer counts samples.
+LEGACY_TIME = re.compile(r'#[bBrRpPI]((?:\s+-?[0-9.:]+)+)')
 
 
 class AutoOverlap:
@@ -346,6 +354,54 @@ class AutoOverlap:
                         segments=ids, loop_from=loop_from, candidate=candidate)
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
             return dict(status='skipped', reason=str(exc), existing_recipes=output.existing_recipes(legacy))
+
+    def resample_legacy(self, legacy):
+        """Point a regular TXTP that mixes sample rates at resampled copies.
+
+        vgmstream plays every part of a TXTP at one output rate, so media of
+        another rate plays too fast or too slow. With a resampler selected,
+        media lines whose rate differs from the highest one are pointed at
+        the same local WAV copies the overlap files use. The copies keep the
+        source timeline, and the regular writer gives times in seconds, so
+        nothing else in the recipe changes. Returns the resampled names."""
+        if not self.resampler:
+            return []
+        legacy = Path(legacy)
+        lines = legacy.read_text(encoding='utf-8').split('\n')
+        media = {}
+        for n, line in enumerate(lines):
+            m = LEGACY_MEDIA.match(line)
+            if not m:
+                continue
+            path = (legacy.parent / m.group(2)).resolve()
+            if not path.is_file():
+                return []  # media not found here: leave the recipe as written
+            times = [v for g in LEGACY_TIME.findall(m.group(3)) for v in g.split()]
+            if any('.' not in v and ':' not in v and v.strip('-0') for v in times):
+                return []  # a time in samples would change with the rate
+            if path not in self.probes:
+                self.probes[path] = overlap.probe(self.cli, path)
+            media[n] = self.probes[path]
+        rates = {i['rate'] for i in media.values()}
+        if len(rates) < 2 or len({i['channels'] for i in media.values()}) != 1:
+            return []
+        target, names = max(rates), []
+        for n, info in media.items():
+            if info['rate'] == target:
+                continue
+            copy = self.resampler.copy(info, target, legacy.parent)
+            m = LEGACY_MEDIA.match(lines[n])
+            rel = os.path.relpath(copy['path'], legacy.parent).replace(os.sep, '/')
+            lines[n] = m.group(1) + rel + m.group(3)
+            names.append(Path(info['path']).name)
+        names = sorted(set(names))
+        note = '# - resampled to %d Hz for vgmstream (%s/): %s' % (target, resample.FOLDER, ', '.join(names))
+        text = '\n'.join(lines)
+        text = text + ('' if text.endswith('\n') else '\n') + note + '\n'
+        part = legacy.with_name(legacy.name + '.part')
+        part.write_text(text, encoding='utf-8')
+        os.replace(part, legacy)
+        return names
 
     def write(self, legacy, manifest, reason=None, title=None):
         legacy = Path(legacy)

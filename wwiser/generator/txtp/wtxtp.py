@@ -281,6 +281,12 @@ class Txtp(object):
                     auto.write(outname, self._overlap_manifest, reason, title=title)
                 except Exception as exc:
                     logging.warning("music overlap automatic output failed: %s", exc)
+                try:
+                    # vgmstream does not resample: point parts of another
+                    # sample rate at the resampled copies (ffmpeg selected).
+                    auto.resample_legacy(outname)
+                except Exception as exc:
+                    logging.warning("regular TXTP not resampled: %s", exc)
         return
 
     #--------------------------------------------------------------------------
