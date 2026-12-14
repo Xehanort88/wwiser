@@ -34,7 +34,8 @@ class BodyPCMTests(unittest.TestCase):
                 subprocess.run([CLI, '-L' if loop else '-i', '-o', str(out), str(recipe)],
                                check=True, capture_output=True, timeout=30)
                 # 120 ms duration, cues 10 and 100 ms, origins 4320 apart.
-                expected = [0]*(12960 if loop else 18720)
+                # The loop starts at 5760, where the one-shot intro ends.
+                expected = [0]*(10080 if loop else 18720)
                 for index, amp in enumerate((100,200,200) if loop else (100,200,200,300)):
                     for pos in range(index*4320, min(len(expected),index*4320+5760)):
                         expected[pos] += amp
@@ -42,9 +43,9 @@ class BodyPCMTests(unittest.TestCase):
                 if loop:
                     header = out.read_bytes()[:128]
                     offset = header.index(b'smpl')
-                    self.assertEqual(struct.unpack_from('<II', header, offset+52), (8640,12959))
+                    self.assertEqual(struct.unpack_from('<II', header, offset+52), (5760,10079))
                     meta = subprocess.check_output([CLI, '-m', str(out)], text=True)
-                    self.assertIn('loop start: 8640 samples', meta)
-                    self.assertIn('loop end: 12960 samples', meta)
+                    self.assertIn('loop start: 5760 samples', meta)
+                    self.assertIn('loop end: 10080 samples', meta)
                 else:
                     self.assertNotIn('loop_start_segment', recipe.read_text())

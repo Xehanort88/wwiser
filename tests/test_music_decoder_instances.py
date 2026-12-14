@@ -91,7 +91,8 @@ class InstancePCMTests(unittest.TestCase):
     def test_prefix_and_two_segment_loop_with_long_inbound_fade(self):
         # Independent entry clock: A=0, B=48, C=144, repeat every 144.
         # B's first incoming fade lasts until absolute sample 384, later
-        # incoming fades end at local 96. The startup/steady cut is 480.
+        # incoming fades end at local 96. The startup/steady cut is 384, when
+        # the first fade has ended (the segment cut would be 480).
         # The outgoing B fade ends at local 384, truncating its long tail.
         with tempfile.TemporaryDirectory() as t:
             root=Path(t); info={}
@@ -105,9 +106,9 @@ class InstancePCMTests(unittest.TestCase):
                    rule((2,),(3,),source_fade=[4,1,4],dest_fade=[1,0,4]),
                    rule((3,),(2,),source_fade=[1,0,4],dest_fade=[1.5,-.5,4])]
             windows=f.schedule([w.prepare(s,info) for s in items],rules,True,'start',1)
-            self.assertEqual([max(e-b+p for _,b,e,p in window) for window in windows],[480,144])
+            self.assertEqual([max(e-b+p for _,b,e,p in window) for window in windows],[384,144])
             expected=[]
-            for p in range(768):
+            for p in range(672):
                 val=240*(1-ramp(p,96,144)) if p<144 else 0
                 for k in range(5):
                     q=p-(48+144*k)
@@ -120,6 +121,6 @@ class InstancePCMTests(unittest.TestCase):
             actual,out=self.render(root,windows,True,('-r',))
             self.compare(actual,expected,tolerance=4)
             self.compare(read_pcm(Path(str(out)+'.reset.wav')),expected,tolerance=4)
-            for pos in (47,48,143,144,383,384,479,480,481,623,624,625):
+            for pos in (47,48,143,144,383,384,385,479,480,481,527,528,529,623,624,625,671):
                 actual,_=self.render(root,windows,True,('-k',str(pos)),name='seek'+str(pos))
                 self.compare(actual,expected[pos:],tolerance=4)

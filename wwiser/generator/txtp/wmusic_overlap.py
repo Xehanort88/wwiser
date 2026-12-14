@@ -492,7 +492,7 @@ def _prepare_simple(segment, media):
 
 
 def schedule(segments, rules, loop=False, loop_from=0, allow_zero_bridge=False,
-             *, edge_resolver=None, instance_factory=None):
+             *, edge_resolver=None, instance_factory=None, earliest=True):
     """Return windows of (segment, local begin, local end, output pad).
     Finite sequences use absolute positions. Loop mode supports a finite
     prefix followed by a repeating sequence, including multi-cycle tails.
@@ -529,7 +529,12 @@ def schedule(segments, rules, loop=False, loop_from=0, allow_zero_bridge=False,
     # Ordinary callers still use the conservative, zero-fade resolver.
     resolve = edge_resolver or (lambda a,b: edge(rules,a,b))
     if loop:
-        windows = wmusic_timeline.repeating(segments, resolve, loop_from, instance_factory)
+        windows = wmusic_timeline.repeating(segments, resolve, loop_from, instance_factory,
+                                            earliest=earliest)
+        if delay and not windows[0]:
+            # The initial delay needs a startup window to sit in.
+            windows = wmusic_timeline.repeating(segments, resolve, loop_from, instance_factory,
+                                                earliest=False)
         if delay:
             windows[0] = [(s,b,e,p+delay) for s,b,e,p in windows[0]]
         return windows
@@ -579,6 +584,9 @@ def compile_windows(windows):
     for index, window in enumerate(windows):
         if index == 1:
             loop_start = len(chunks)+1
+        if not window and index == 0 and len(windows) > 1:
+            # Output repeats from its first sample: no startup segment.
+            continue
         spans, trailing = wmusic_clips.expand(window, allow_silent=True)
         length = trailing + max((end-begin+pad for _,begin,end,pad in spans), default=0)
         chunks.extend(wmusic_clips.partition(spans, length, wmusic_timeline.MAX_LAYERS))
@@ -685,7 +693,9 @@ def txtp(windows, output, loop=False, master_db=0.0):
                         # Preserve the exact old single-fade recipe form.
                         lines.append(base + mods.pop(0))
                 for mod in mods:
-                    lines.append(('group = -S1 #i' if groups else 'group = -S1') + mod)
+                    # #i: in a layer longer than this piece (a loop cut can
+                    # make one) the decoder otherwise shifts a group fade.
+                    lines.append('group = -S1 #i' + mod)
                 if trim:
                     lines.append('group = -S1 #r %d' % trim)
                 if pad:
@@ -731,11 +741,17 @@ def txtp(windows, output, loop=False, master_db=0.0):
             lines.append("group = -L%d #@layer-v" % len(spans))
         if trailing:
             lines.append("group = -S1 #P %d" % trailing)
+    if loop and loop_start == 1 and len(chunks) == 1:
+        # The whole recipe repeats: vgmstream ignores segment loop points
+        # with a single segment, so loop the one top-level entry fully.
+        lines.append("group = -S1 #e")
     lines.append("mode = segments")
     if loop:
         if loop_start is None:
             raise ValueError("missing repeating window")
-        lines.extend(["loop_start_segment = %d" % loop_start, "loop_end_segment = %d" % len(chunks)])
+        if not (loop_start == 1 and len(chunks) == 1):
+            lines.extend(["loop_start_segment = %d" % loop_start,
+                          "loop_end_segment = %d" % len(chunks)])
     return '\n'.join(lines) + '\n'
 
 

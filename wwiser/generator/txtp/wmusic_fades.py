@@ -20,7 +20,8 @@ IN_SHAPES = {0:'L', 1:'P', 2:'P', 3:'H', 4:'T', 5:'Q', 6:'p', 7:'p', 8:'E'}
 
 
 def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=False,
-             curve_model='legacy', last_match=True, allow_delay=False, clip_linear=False):
+             curve_model='legacy', last_match=True, allow_delay=False, clip_linear=False,
+             earliest=True):
     """Compile explicit per-occurrence fade candidates on the segment clock.
 
     Last serialized match, offset anchors and curves remain manual hypotheses.
@@ -105,7 +106,7 @@ def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=Fal
         return item
 
     windows = w.schedule(segments,rules,loop,loop_from,allow_zero_bridge=allow_zero_bridge,
-                         edge_resolver=resolve,instance_factory=instance)
+                         edge_resolver=resolve,instance_factory=instance,earliest=earliest)
     if not found_fade:
         raise ValueError('no authored fade on selected edges')
     return windows

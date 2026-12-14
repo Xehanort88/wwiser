@@ -58,8 +58,10 @@ class RepeatAutomationPCMTests(unittest.TestCase):
         c['gain_db'] = -6.02059991328
         item = segment(c, duration=5.5, entry=1, exit=4)
         win = w.schedule([w.prepare(item, self.media(self.raw))], [rule()], True)
+        # Loop starts at 120: 24+240-144, where the previous cycle's clip ends.
+        self.assertEqual([max(e-b+p for _,b,e,p in x) for x in win], [120, 144])
         expected = []
-        for p in range(432):
+        for p in range(408):
             total = [0, 0]
             for origin in (0, 144, 288):
                 q = p-origin-24
@@ -68,7 +70,8 @@ class RepeatAutomationPCMTests(unittest.TestCase):
                     for ch in (0, 1):
                         total[ch] += int(int(self.raw[(q-48) % 96][ch]*.5)*g)
             expected.append(tuple(total))
-        self.check(win, expected, (23, 24, 71, 72, 73, 143, 144, 167, 168, 215, 216, 288, 399),
+        self.check(win, expected, (23, 24, 71, 72, 73, 119, 120, 121, 143, 144, 167, 168, 215, 216,
+                                   263, 264, 265, 288, 399),
                    tolerance=2, loop=True)
 
     def test_positive_source_trim_continues_three_point_volume(self):

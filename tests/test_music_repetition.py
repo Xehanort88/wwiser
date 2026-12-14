@@ -39,7 +39,9 @@ class RepeatTests(unittest.TestCase):
 
     def test_partition_loop_indices_and_sample_grid(self):
         items=[seg(i+1,t=12,e=0,x=10,begin=0,samples=12) for i in range(40)]
-        windows=w.schedule(items,[rule()],True)
+        # Segment cut: a long partitioned startup (the earliest repeat here
+        # is only 2 samples in).
+        windows=w.schedule(items,[rule()],True,earliest=False)
         chunks, start=w.compile_windows(windows)
         self.assertGreater(start,2)
         text=w.txtp(windows,'out.txtp',True)

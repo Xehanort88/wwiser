@@ -321,7 +321,7 @@ class AutoOverlap:
                 suffix += '-delay-candidate'
                 candidate = True
             chunks, _ = overlap.compile_windows(windows)
-            if len(chunks) != len(windows) or any(not spans for spans,_ in chunks):
+            if len(chunks) != sum(1 for w in windows if w) or any(not spans for spans,_ in chunks):
                 suffix += '-timeline-candidate'
                 candidate = True
             if resampled:

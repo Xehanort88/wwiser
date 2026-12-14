@@ -77,12 +77,17 @@ class ClipTests(unittest.TestCase):
     def test_loop_crossing_multiple_stems(self):
         s = w.prepare(segment(clip(1, duration=120), clip(2, play=60, duration=60)),
                       {1:media(1,120),2:media(2,60)})
-        windows = w.schedule([s],[rule()],True)
+        windows = w.schedule([s],[rule()],True,earliest=False)
         spans, trailing = c.expand(windows[1])
         self.assertEqual(trailing,0)
         self.assertEqual([(x['path'], lo, hi, pad) for x,lo,hi,pad in spans],
                          [('1.wem',90,120,0),('2.wem',30,60,0),
                           ('1.wem',0,90,0),('2.wem',0,30,60)])
+        # Earliest repeat: both stems cross the cut at sample 30.
+        spans, trailing = c.expand(w.schedule([s],[rule()],True)[1])
+        self.assertEqual(trailing,0)
+        self.assertEqual([(x['path'], lo, hi, pad) for x,lo,hi,pad in spans],
+                         [('1.wem',30,120,0),('2.wem',0,60,30),('1.wem',0,30,60)])
 
     def test_clip_automation_clock(self):
         env = dict(vol1=1.,vol2=0.,shape='T',time1=.05,time2=.05)

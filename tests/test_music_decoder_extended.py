@@ -59,8 +59,11 @@ class ExtendedPCMTests(unittest.TestCase):
             root=Path(t); media=self.media(root,source)
             s=segment(clip(1,duration=20),duration=20,entry=2,exit=16)
             windows=w.schedule([w.prepare(s,media)],[rule()],True)
-            # independent sum of three 960-sample instances 672 samples apart
-            expected=[[0,0] for _ in range(2016)]
+            # Loop starts at 288 (960-672: a previous instance's tail).
+            self.assertEqual([max(e-b+p for _,b,e,p in win) for win in windows],[288,672])
+            # independent sum of three 960-sample instances 672 samples apart,
+            # rendered as startup + 2 loops
+            expected=[[0,0] for _ in range(1632)]
             for start in (0,672,1344):
                 for i,(a,b) in enumerate(source):
                     if start+i<len(expected):
@@ -69,7 +72,30 @@ class ExtendedPCMTests(unittest.TestCase):
             actual,out=self.render(root,windows,True,('-r',))
             self.compare(actual,expected)
             self.compare(read_pcm(Path(str(out)+'.reset.wav')),expected)
-            for pos in (1,671,672,673,1343,1344,1500):
+            for pos in (1,287,288,289,671,672,673,959,960,961,1343,1344,1500):
+                seek,_=self.render(root,windows,True,('-k',str(pos)),name='seek'+str(pos))
+                self.compare(seek,expected[pos:])
+
+    def test_loop_from_first_sample(self):
+        # Two back-to-back segments without tails repeat from sample 0: the
+        # recipe is one looping segment and every pass matches the sources.
+        a=[(100+i%53,-100-i%47) for i in range(96)]
+        b=[(-300+i%59,300-i%61) for i in range(144)]
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t); info={}
+            for mid,samples in ((1,a),(2,b)):
+                path=root/('%d.wav'%mid); write_pcm(path,samples); info[mid]=w.probe(CLI,path)
+            items=[segment(clip(1,duration=2),id=1,duration=2,entry=0,exit=2),
+                   segment(clip(2,duration=3),id=2,duration=3,entry=0,exit=3)]
+            windows=w.schedule([w.prepare(s,info) for s in items],[rule()],True)
+            self.assertEqual(windows[0],[])
+            self.assertIn('group = -S1 #e\n',w.txtp(windows,root/'x.txtp',True))
+            # No startup: two loops of the 240-sample pass.
+            expected=[list(x) for x in (a+b)*2]
+            actual,out=self.render(root,windows,True,('-r',))
+            self.compare(actual,expected)
+            self.compare(read_pcm(Path(str(out)+'.reset.wav')),expected)
+            for pos in (1,95,96,97,239,240,241,335,336,479):
                 seek,_=self.render(root,windows,True,('-k',str(pos)),name='seek'+str(pos))
                 self.compare(seek,expected[pos:])
 

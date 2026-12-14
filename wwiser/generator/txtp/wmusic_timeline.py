@@ -4,12 +4,17 @@ MAX_INSTANCES = 256
 MAX_LAYERS = 32
 
 
-def repeating(segments, edge, loop_from=0, instance_factory=None):
+def repeating(segments, edge, loop_from=0, instance_factory=None, earliest=True):
     """Return startup and steady-state windows, with an optional one-shot prefix.
 
     The prefix is not repeated. Every edge, including the wrap, is resolved.
     Build instances at absolute integer-sample coordinates, then intersect
     their audible intervals with startup and steady-state output windows.
+
+    With earliest, the steady window starts at the first sample from which
+    the output repeats exactly every period (the startup window is empty when
+    that is the very first sample). Otherwise, or when that cut cannot be
+    written, it starts at a later repeat of the first repeated segment.
     """
     if not 0 <= loop_from < len(segments):
         raise ValueError("loop start outside sequence")
@@ -59,12 +64,22 @@ def repeating(segments, edge, loop_from=0, instance_factory=None):
             fade_end = max((f[0]+f[1] for f in (a,b) if f), default=0)
             special_end = max(special_end, initial[loop_from][1] +
                               min(fade_end, max(first['t'], steady['t'])))
-    need = max(prefix_end, missing_end, special_end)
+        # Which rule an instance arrived by is bookkeeping; its fade-in is
+        # handled above. Any other difference waits until both have ended.
+        inbound = ('transition_fade_in', 'incoming_rule', 'incoming_authored_rule')
+        rest = lambda item: {k: v for k, v in item.items() if k not in inbound}
+        if rest(first) != rest(steady):
+            special_end = max(special_end, initial[loop_from][1] +
+                              max(initial[loop_from][3], periodic[0][3]))
+    # From need on, every sample equals the one a period later: the one-shot
+    # prefix has ended, a previous cycle's tail would no longer sound, and the
+    # first repeat plays like every later one.
+    need = max(prefix_end, missing_end, special_end, 0)
     if need > boundary:
         boundary += ((need-boundary+period-1)//period)*period
     finish = boundary + period
-    earliest = min(o+b for _,o,b,_ in periodic)
-    last_cycle = max(0, (finish-1-earliest)//period)
+    first_start = min(o+b for _,o,b,_ in periodic)
+    last_cycle = max(0, (finish-1-first_start)//period)
     if len(initial) + last_cycle*len(periodic) > MAX_INSTANCES:
         raise ValueError("periodic instance budget exceeded")
     def occurrence(row, index, cycle):
@@ -76,9 +91,13 @@ def repeating(segments, edge, loop_from=0, instance_factory=None):
     instances = [occurrence(row,i,0) for i,row in enumerate(initial)]
     for k in range(1, last_cycle+1):
         instances.extend(occurrence(row,i+loop_from,k) for i,row in enumerate(periodic))
-    def window(left, right):
+    # From need on, the first repeat's initial variant sounds like its
+    # periodic one: the steady window uses only periodic variants.
+    steady = [occurrence(periodic[0],loop_from,0) if i == loop_from else row
+              for i, row in enumerate(instances)]
+    def window(left, right, pool=instances):
         spans = []
-        for s,o,b,e in instances:
+        for s,o,b,e in pool:
             lo, hi = max(left,o+b), min(right,o+e)
             if lo < hi:
                 spans.append((s,lo-o,hi-o,lo-left))
@@ -89,4 +108,12 @@ def repeating(segments, edge, loop_from=0, instance_factory=None):
         return spans
     if boundary <= 0:
         raise ValueError("invalid loop boundary")
+    if earliest and need < boundary:
+        try:
+            if not need:
+                return [[], window(0, period, steady)]
+            return [window(0, need), window(need, need+period, steady)]
+        except ValueError:
+            # A cut with uncovered output: keep the later segment cut.
+            pass
     return [window(0,boundary), window(boundary,finish)]

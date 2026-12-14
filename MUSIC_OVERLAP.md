@@ -18,6 +18,28 @@ Use `--loop` to repeat the entire selected sequence. Add `--loop-from N`
 For example, `--segments 11 22 33 --loop --loop-from 2` plays 11 once,
 then repeats 22, 33. A warm-up window retains the appropriate predecessor
 and all surviving tails before the steady-state loop begins.
+
+The loop starts at the earliest sample from which the output repeats exactly:
+once the one-shot entries and their tails have ended, a previous pass's tail
+would no longer sound, and the first repeat's fade-in (if it differs from
+later ones) has finished. The first pass is therefore usually part of the
+loop, not an extra pass before it: in a playlist of A once, then B, B, C
+forever with post-exit tails, the startup is A plus the first seconds of B
+while A's tail rings, and the loop is one full B, B, C cycle. A loop cut falls
+inside pieces, which are split there (the split pieces keep their source and
+fade clocks). When the output repeats from its first sample there is no
+startup segment and the single loop segment is written with a full loop
+(`group = -S1 #e`), as vgmstream ignores segment loop points with one
+segment. An initial Play delay needs a startup segment, so it keeps the
+previous cut: a startup up to a later repeat of the first repeated segment.
+That cut is also used if the earliest one cannot be written. Checked against
+the previous cut on the ME2, ME3 and Cyberpunk 2077 music (1664 looping and 2
+finite changed recipes, all decoded): every loop's two passes are identical,
+every loop starts earlier (median about a minute), and the audio is the same
+as before apart from four recipes with transition fades, where short bursts
+(at most 118 samples) differ because of the `#i` fade stage below. In the one
+finite case checked against its pieces rendered separately, the new recipe
+matches (within 1) and the old one rendered the end of the fade wrongly.
 IDs refer to HIRC segments rather than WEM IDs. An optional local
 `--media-map` JSON object maps numerical media IDs to filenames relative
 to the media directory. Put output and media on the same drive.
@@ -475,7 +497,9 @@ actual wrap rule. A changed incoming envelope extends startup warmup when
 necessary; the musical period remains the sum of entry-to-exit intervals.
 A segment may have both transition fades. Clip automation and gain and each
 transition envelope are rendered in separate nested mixer stages before
-the final window trim. Staggered clips are placed on the segment clock
+the final window trim. Each transition-fade stage is written with `#i`:
+without it the decoder shifts a group fade when the piece sits in a longer
+layer, which a loop cut inside pieces can produce. Staggered clips are placed on the segment clock
 before transition envelopes. Source repetition combined with transition
 fades, bridges with fades, explicit start/stop rules and action delay in a
 fade candidate remain unsupported. Both offset models and last serialized

@@ -89,10 +89,16 @@ class OverlapTests(unittest.TestCase):
                 self.assertEqual(spans[1][1:], (0, 120, 90) if pre else (10, 120, 100))
 
     def test_self_loop(self):
+        # Earliest repeat: after the 30-sample tail a previous pass would
+        # have left, the output repeats every 90 samples.
         windows = w.schedule([seg()], [rule()], True)
         self.assertEqual([[(lo, hi, pad) for _, lo, hi, pad in part] for part in windows],
-                         [[(0, 90, 0)], [(90, 120, 0), (0, 90, 0)]])
+                         [[(0, 30, 0)], [(30, 120, 0), (0, 30, 60)]])
         self.assertIn('loop_start_segment = 2', w.txtp(windows, 'out.txtp', True))
+        # The segment cut is still available.
+        windows = w.schedule([seg()], [rule()], True, earliest=False)
+        self.assertEqual([[(lo, hi, pad) for _, lo, hi, pad in part] for part in windows],
+                         [[(0, 90, 0)], [(90, 120, 0), (0, 90, 0)]])
 
     def test_zero_overlap(self):
         windows = w.schedule([seg(e=0, x=120)], [rule()], True)

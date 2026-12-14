@@ -93,7 +93,7 @@ class CurveTests(unittest.TestCase):
         for model, shape in (('interpolation', 'Q'), ('legacy', 'P')):
             windows = f.schedule(items, rules, False, 'end', curve_model=model)
             text = w.txtp(windows, 'out.txtp')
-            self.assertIn('=p@-1~0.003+0.002~-1\ngroup = -S1 #m0^1.0~0.0='+shape, text)
+            self.assertIn('=p@-1~0.003+0.002~-1\ngroup = -S1 #i #m0^1.0~0.0='+shape, text)
             self.assertEqual(text, original.replace('=P@', '='+shape+'@'))
 
     def test_manual_cli_requires_model_and_refuses_overwrite(self):

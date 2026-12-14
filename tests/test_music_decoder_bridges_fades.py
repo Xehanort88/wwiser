@@ -64,9 +64,11 @@ class BridgeFadePCMTests(unittest.TestCase):
             windows=self.compile(items,records,info,[direct,wrap],True)
             # A/B/bridge origins 0/96/192, period 240 (96+96+48).
             # First A has no incoming fade; later A fades in from its bridge.
-            self.assertEqual([max(e-l+p for _,l,e,p in win) for win in windows],[240,240])
+            # Its 48-sample fade-in ends at 288: the loop starts at 96 only if
+            # nothing differs from 96 on, i.e. the first A matches from there.
+            self.assertEqual([max(e-l+p for _,l,e,p in win) for win in windows],[96,240])
             expected=[]
-            for p in range(720):
+            for p in range(576):
                 val=0.
                 for k in range(3):
                     q=p-240*k
@@ -79,6 +81,6 @@ class BridgeFadePCMTests(unittest.TestCase):
             actual,out=self.render(root,windows,True,('-r',))
             self.compare(actual,expected,tolerance=4)
             self.compare(read_pcm(Path(str(out)+'.reset.wav')),expected,tolerance=4)
-            for pos in (95,96,191,192,239,240,241,287,479,480,481,600):
+            for pos in (95,96,97,191,192,239,240,241,287,335,336,337,479,480,481,575):
                 actual,_=self.render(root,windows,True,('-k',str(pos)),name='seek'+str(pos))
                 self.compare(actual,expected[pos:],tolerance=4)

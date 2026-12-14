@@ -20,7 +20,7 @@ class InstanceTests(unittest.TestCase):
         self.assertEqual(steady[-1][0]['transition_fade_in'],(0,10,'T'))
         self.assertEqual(steady[-1][0]['transition_fade'],(100,10,'T'))
         text=w.txtp([intro,steady],'out.txtp',True)
-        self.assertIn('#m0^0.0~1.0=T@-1~5+10~-1\ngroup = -S1 #m0^1.0~0.0=T@-1~105+10~-1',text)
+        self.assertIn('#m0^0.0~1.0=T@-1~5+10~-1\ngroup = -S1 #i #m0^1.0~0.0=T@-1~105+10~-1',text)
 
     def test_finite_middle_has_both(self):
         a,b,c=seg(),seg(2),seg(3)
@@ -39,9 +39,9 @@ class InstanceTests(unittest.TestCase):
         r1=rule((1,),(2,),dest_fade=[180,0,4])
         r2=rule((2,),(2,),dest_fade=[10,0,4])
         intro,steady=f.schedule([a,b],[r1,r2],True,'start',1)
-        # B origin 90, first fade ends at local 190. Boundary must be
-        # advanced from 180 to 360 so the prefix exception cannot recur.
-        self.assertEqual(max(e-l+p for _,l,e,p in intro),360)
+        # B origin 90, first fade ends at local 190: the loop starts at 280,
+        # and the steady window uses only the periodic (wrap) variant.
+        self.assertEqual(max(e-l+p for _,l,e,p in intro),280)
         self.assertEqual(max(e-l+p for _,l,e,p in steady),90)
         self.assertTrue(all(s['incoming_rule']==1 for s,*_ in steady))
         self.assertNotIn(1,[s['id'] for s,*_ in steady])
@@ -51,13 +51,13 @@ class InstanceTests(unittest.TestCase):
                     {1:media(1,120),2:media(2,60)})
         r=rule(dest_fade=[80,0,4])
         text=w.txtp(f.schedule([s],[r],True,'start'),'out.txtp',True)
-        self.assertIn('group = -S1 #p 50\ngroup = -S1 #m0^0.0~1.0=T@-1~10+80~-1',text)
+        self.assertIn('group = -S1 #p 50\ngroup = -S1 #i #m0^0.0~1.0=T@-1~10+80~-1',text)
         s=w.prepare(segment(clip(1,duration=100,end=20)),{1:media(1)})
         # The first loop occurrence has no incoming fade and a 90-sample
         # periodic window does not include the next occurrence's raw wrap.
         # A finite second occurrence exposes the wrap at local sample 100.
         text=w.txtp(f.schedule([s,s],[r],False,'start'),'out.txtp',False)
-        self.assertIn('group = -S1 #p 100\ngroup = -S1 #m0^0.0~1.0=T@-1~10+80~-1',text)
+        self.assertIn('group = -S1 #p 100\ngroup = -S1 #i #m0^0.0~1.0=T@-1~10+80~-1',text)
 
     def test_manual_only_and_invalid_boundary(self):
         r=rule(dest_fade=[10,0,4])
@@ -81,7 +81,7 @@ class InstanceTests(unittest.TestCase):
         self.assertNotIn('transition_fade',a)
 
     def test_source_only_reference_form_unchanged(self):
-        windows=f.schedule([seg()],[rule(source_fade=[10,10,7])],True,'end')
+        windows=f.schedule([seg()],[rule(source_fade=[10,10,7])],True,'end',earliest=False)
         self.assertEqual(w.txtp(windows,'out.txtp',True),(
             'source1.wem #i #B 95 #m0^1.0~0.0=P@-1~105+10~-1\n'
             'group = -S1 #r 5\n'

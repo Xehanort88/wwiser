@@ -36,7 +36,9 @@ class DecoderTests(unittest.TestCase):
         source_a = [(100 + i % 137, -100 - i % 71) for i in range(864)]
         source_b = [(-200 + i % 113, 200 - i % 83) for i in range(576)]
         starts = [0, 672, 1344] if looping else [0, 672]
-        length = 2016 if looping else 1632
+        # Looping: the loop starts at 288, where a previous pass's tail
+        # (864-768+192) would end; startup 288 + 2 loops of 672.
+        length = 1632
         expected = [[0, 0] for _ in range(length)]
         for start in starts:
             for pos, samples in ((start, source_a), (start + 240, source_b[48:528])):

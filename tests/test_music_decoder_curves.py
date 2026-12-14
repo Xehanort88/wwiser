@@ -186,8 +186,10 @@ class CurvePCMTests(unittest.TestCase):
                                            {(1, 3): [bridge]}, fade_model='split')
         windows = f.schedule([b.prepare(s, info) for s in items], rules, True, 'split', start,
                              allow_zero_bridge=used, curve_model='interpolation')
+        # Loop starts at 144: the previous bridge tail (192+192-240) ends.
+        self.assertEqual([max(e-l+p for _,l,e,p in win) for win in windows], [144, 240])
         expected = []
-        for i in range(720):
+        for i in range(624):
             out = [0., 0.]
             for origin in (0, 240, 480):
                 a, c, tr = i-origin, i-origin-96, i-origin-192
@@ -203,7 +205,8 @@ class CurvePCMTests(unittest.TestCase):
                         fall = 1-phase(tr, 48, 144)
                         out[ch] += (-1000, 3000)[ch]*up*fall**3*fall
             expected.append(tuple(round(v) for v in out))
-        self.check_seeks(windows, expected, True, (96, 191, 192, 239, 240, 241, 264, 335, 479, 480, 601),
+        self.check_seeks(windows, expected, True, (96, 143, 144, 145, 191, 192, 239, 240, 241, 264,
+                                                   335, 383, 384, 385, 479, 480, 601),
                          tolerance=3)  # Gain, automation and nested ramps on the bridge.
 
     def test_signed_destination_offsets_across_all_models(self):
