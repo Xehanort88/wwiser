@@ -135,10 +135,16 @@ Wwise Help documents them ("Setting source and destination properties"):
 the fade-out offset is the time between the exit cue and the end of the
 fade-out, the fade-in offset the time between the entry cue and the
 beginning of the fade-in (the `split` model below). Rule resolution is the
-usual unique match, not the manual last-match hypothesis. A linear fade-in
-that would begin before the destination's first audible sample resumes at
-the level the authored ramp reaches there (exact for a linear curve; other
-curves are still rejected), and one that ends before any audio is dropped.
+usual unique match, not the manual last-match hypothesis. A fade-in that
+would begin before the destination's first audible sample resumes at the
+level the authored curve reaches there, and one that ends before any audio
+is dropped. A linear one is written as a shorter ramp from that level. Any
+other curve keeps its authored start: the piece is padded with silence
+ahead of the fade stage, the whole curve runs from its start, and the
+padding is trimmed after it, so the audio enters at the exact point along
+the curve (checked against independent curve functions for every curve,
+including on every pass of a loop, and against a Rogue Trader file
+rebuilt by hand from the bank timings).
 An initial Play-action delay only moves the whole arrangement, so it is
 accepted with fades. Fade curves use the `interpolation` model below: the
 sound engine's curve function (`AkInterpolation::InterpolateNoCheck`, as
@@ -590,8 +596,9 @@ fades use this interpolation model.
 
 The documented pair (`split` with `interpolation`) also accepts what
 automatic mode accepts: an initial Play-action delay, which shifts the whole
-arrangement, and a linear fade-in clipped where it would start before the
-first sample. Other offset or curve hypotheses still refuse both.
+arrangement, and a fade-in clipped where it would start before the
+first sample, for any curve. Other offset or curve hypotheses still refuse
+both.
 
 ### Decoder audit
 

@@ -41,7 +41,7 @@ class ClippedFadeTests(unittest.TestCase):
 
     def test_linear_fade_in_before_audio_is_clipped(self):
         rules = [rule(dest_fade=[40, -40, 4])]
-        windows = f.schedule(self.pair(), rules, False, 'split', clip_linear=True)
+        windows = f.schedule(self.pair(), rules, False, 'split', clip_fade_in=True)
         fade = windows[0][1][0]['transition_fade_in']
         # Authored ramp: from -30 to 10. Audio starts at 0, 30/40 through.
         self.assertEqual(fade, (0, 10, 'T', 0.75))
@@ -49,19 +49,38 @@ class ClippedFadeTests(unittest.TestCase):
 
     def test_fade_finished_before_audio_is_dropped(self):
         rules = [rule(dest_fade=[5, -40, 4])]
-        windows = f.schedule(self.pair(), rules, False, 'split', clip_linear=True)
+        windows = f.schedule(self.pair(), rules, False, 'split', clip_fade_in=True)
         self.assertNotIn('transition_fade_in', windows[0][1][0])
 
-    def test_clipping_is_opt_in_and_linear_only(self):
-        with self.assertRaisesRegex(ValueError, 'destination fade window'):
-            f.schedule(self.pair(), [rule(dest_fade=[40, -40, 4])], False, 'split')
-        with self.assertRaisesRegex(ValueError, 'destination fade window'):
-            f.schedule(self.pair(), [rule(dest_fade=[40, -40, 1])], False, 'split',
-                       clip_linear=True)
+    def test_clipping_is_opt_in(self):
+        for curve in (4, 1):
+            with self.assertRaisesRegex(ValueError, 'destination fade window'):
+                f.schedule(self.pair(), [rule(dest_fade=[40, -40, curve])], False, 'split')
+        # Only a linear ramp can resume from a level: other shapes keep it.
         with self.assertRaisesRegex(ValueError, 'clipped'):
             curves.command((0, 10, 'Q', 0.5), True, 0)
         with self.assertRaisesRegex(ValueError, 'clipped'):
             curves.command((0, 10, 'T', 0.5), False, 0)
+
+    def test_curved_fade_in_before_audio_keeps_its_start(self):
+        # Sine fade-in authored from -30 to 10: audio starts at 0, 30/40 in.
+        rules = [rule(dest_fade=[40, -40, 1])]
+        windows = f.schedule(self.pair(), rules, False, 'split', clip_fade_in=True,
+                             curve_model=f.DOCUMENTED_CURVES)
+        self.assertEqual(windows[0][1][0]['transition_fade_in'], (-30, 40, 1))
+        text = w.txtp(windows, 'out.txtp')
+        # The segment starts 5 samples into its file, so the curve's start
+        # lies 25 samples before the file: pad that much silence, run the
+        # whole curve, then trim the padding and the 5-sample source begin.
+        self.assertIn('source2.wem #i #B 125\ngroup = -S1 #p 25\n'
+                      'group = -S1 #i #m0^0.0~1.0=Q@-1~0+40~-1\n'
+                      'group = -S1 #r 30\n', text)
+
+    def test_curved_fade_finished_before_audio_is_dropped(self):
+        rules = [rule(dest_fade=[5, -40, 1])]
+        windows = f.schedule(self.pair(), rules, False, 'split', clip_fade_in=True,
+                             curve_model=f.DOCUMENTED_CURVES)
+        self.assertNotIn('transition_fade_in', windows[0][1][0])
 
     def test_delay_is_opt_in(self):
         items = self.pair()

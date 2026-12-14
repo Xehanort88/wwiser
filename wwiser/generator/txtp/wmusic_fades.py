@@ -20,16 +20,18 @@ IN_SHAPES = {0:'L', 1:'P', 2:'P', 3:'H', 4:'T', 5:'Q', 6:'p', 7:'p', 8:'E'}
 
 
 def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=False,
-             curve_model='legacy', last_match=True, allow_delay=False, clip_linear=False,
+             curve_model='legacy', last_match=True, allow_delay=False, clip_fade_in=False,
              earliest=True):
     """Compile explicit per-occurrence fade candidates on the segment clock.
 
     Last serialized match, offset anchors and curves remain manual hypotheses.
     Only direct exit/entry edges are accepted. Automatic generation uses the
     documented split model with allow_delay (an action delay only moves the
-    whole arrangement) and clip_linear: a linear fade-in that would start
-    before the destination's first audible sample resumes at the level the
-    authored ramp reaches there.
+    whole arrangement) and clip_fade_in: a fade-in that would start before
+    the destination's first audible sample resumes at the level the authored
+    curve reaches there. A linear one is rewritten as a shorter ramp from that
+    level; another curve keeps its authored start, and the writer runs it
+    over silence until the audio begins.
     """
     if model not in OFFSET_MODELS or curve_model not in CURVE_MODELS or not segments:
         raise ValueError('invalid fade candidate model or sequence')
@@ -77,13 +79,14 @@ def schedule(segments, rules, loop, model, loop_from=0, *, allow_zero_bridge=Fal
                 start,duration,shape = envelope(s,fade,True)
                 begin = 0 if incoming[1] else s['e']
                 level = None
-                if clip_linear and fade[2] == 4 and start < begin:
+                clipped = clip_fade_in and start < begin
+                if clipped and fade[2] == 4:
                     cut = begin-start
                     level = cut/duration if cut < duration else 1
                     start,duration = begin,duration-cut
-                if level == 1:
+                if level == 1 or (clipped and start+duration <= begin):
                     pass  # the authored fade ended before any audio
-                elif start < begin or start+duration > (enabled_end if bridge else s['t']):
+                elif (start < begin and not clipped) or start+duration > (enabled_end if bridge else s['t']):
                     raise ValueError('unsupported destination fade window')
                 else:
                     item['transition_fade_in'] = ((start,duration,shape) if level is None

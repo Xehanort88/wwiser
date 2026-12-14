@@ -634,6 +634,14 @@ def txtp(windows, output, loop=False, master_db=0.0):
             if transition or fade_in or groups:
                 # Each transition envelope gets an independent mixer stage.
                 # The decoder otherwise coalesces full-range adjacent fades.
+                def fade_mods(clock):
+                    # A clipped curved fade-in starts before the audio (and
+                    # the decoder's first sample). Pad silence ahead of the
+                    # fade stage so the whole curve runs from its authored
+                    # start; the caller trims the padding afterwards.
+                    lead = max(0, -(clock + fade_in[0])) if fade_in else 0
+                    return lead, [wmusic_curves.command(f,inc,clock+lead) for f,inc in
+                                  ((fade_in,True),(transition,False)) if f]
                 if envelopes and s['begin'] and ('transition_clip_start' in s or groups):
                     raise ValueError('automated source begin trim not validated')
                 base = '%s #i #B %d' % (name,s['begin']+end)
@@ -671,27 +679,26 @@ def txtp(windows, output, loop=False, master_db=0.0):
                     if clock:
                         lines.append('group = -S1 #p %d' % clock)
                     trim = elapsed + clock + begin - source_start
-                    clock = 0
-                    mods = [wmusic_curves.command(f,inc,clock) for f,inc in
-                            ((fade_in,True),(transition,False)) if f]
+                    lead, mods = fade_mods(0)
                 elif envelopes and s['begin']:
                     # Clip automation is relative to the first played sample
                     # (after the source begin trim), as in legacy TXTP. Trim
                     # the file so both the curve and the fades share that clock.
                     trim = begin
-                    mods = [wmusic_curves.command(f,inc,0) for f,inc in
-                            ((fade_in,True),(transition,False)) if f]
+                    lead, mods = fade_mods(0)
                     lines.append(base + ' #r %d' % s['begin']
                                  + envelope_commands(envelopes) + gain_mod)
                 else:
                     trim = s['begin']+begin
-                    mods = [wmusic_curves.command(f,inc,s['begin']) for f,inc in
-                            ((fade_in,True),(transition,False)) if f]
-                    if envelopes or gain:
+                    lead, mods = fade_mods(s['begin'])
+                    if envelopes or gain or lead:
                         lines.append(base + envelope_commands(envelopes) + gain_mod)
                     else:
                         # Preserve the exact old single-fade recipe form.
                         lines.append(base + mods.pop(0))
+                if lead:
+                    lines.append('group = -S1 #p %d' % lead)
+                    trim += lead
                 for mod in mods:
                     # #i: in a layer longer than this piece (a loop cut can
                     # make one) the decoder otherwise shifts a group fade.
@@ -852,7 +859,7 @@ def main(argv=None):
                           and curves == wmusic_fades.DOCUMENTED_CURVES)
             windows = wmusic_fades.schedule(prepared, rules, args.loop, args.fade_offset_model,
                                             loop_from, allow_zero_bridge=bridged, curve_model=curves,
-                                            allow_delay=documented, clip_linear=documented)
+                                            allow_delay=documented, clip_fade_in=documented)
         else:
             windows = schedule(prepared, rules, args.loop, loop_from, allow_zero_bridge=bridged)
         recipe = txtp(windows, args.output, args.loop, manifest.get('master_gain_db', 0.0))

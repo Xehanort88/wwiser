@@ -274,7 +274,7 @@ class AutoOverlap:
                                           expanded_loop, allow_zero_bridge=bridged,
                                           curve_model=fades.DOCUMENTED_CURVES,
                                           last_match=last_match, allow_delay=True,
-                                          clip_linear=True)
+                                          clip_fade_in=True)
                 try:
                     windows = faded_windows(rule_order)
                 except ValueError as exc:
